@@ -37,11 +37,14 @@
 
     <section>
       <h2>正式选课</h2>
-      <button id="runSelection">开始选课</button>
+      <button id="runRequiredSelection">开始必修</button>
+      <button id="runElectiveSelection">开始选修</button>
+      <button id="runPublicSelection">开始公选</button>
+      <button id="runAllSelection">开始全部</button>
       <button id="pauseSelection">暂停</button>
       <button id="resumeSelection">继续</button>
       <button id="stopSelection" class="secondary">停止并重置进度</button>
-      <p class="hint">只遍历已勾选课程，严格按当前顺序执行。单门课程失败会直接跳过，继续下一门。</p>
+      <p class="hint">单类模式只跑对应课类；全部模式按当前总顺序运行，并自动切到底部对应课类按钮。</p>
     </section>
 
     <section>

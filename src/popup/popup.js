@@ -20,6 +20,12 @@ const SELECTION_MODE_TEXT = {
   }
 };
 
+const COURSE_TYPE_TEXT = {
+  required: "必修",
+  elective: "选修",
+  public: "公选"
+};
+
 let dragCourseId = null;
 let dragDropPosition = null;
 let dragArmedCourseId = null;
@@ -88,6 +94,7 @@ async function loadRunState() {
     nextIndex: 0,
     completedCount: 0,
     totalCount: 0,
+    activeCourseType: "all",
     lastAction: "idle"
   });
 }
@@ -165,8 +172,17 @@ function renderSnapshot(snapshot) {
       </div>
       <div class="course-title">${course.courseName}</div>
       <div class="course-meta">${course.teacher || "未识别教师"} / ${course.timeText || "未识别时间"}${course.group ? ` / ${course.group}` : ""}</div>
+      <div class="course-type-row">
+        <span class="course-type-label">课类</span>
+        <select class="course-type-select" data-action="change-course-type" data-course-id="${course.id}">
+          <option value="required" ${course.courseType === "required" ? "selected" : ""}>必修</option>
+          <option value="elective" ${course.courseType === "elective" ? "selected" : ""}>选修</option>
+          <option value="public" ${course.courseType === "public" ? "selected" : ""}>公选</option>
+        </select>
+      </div>
       <div class="course-footer">
         <span class="course-status course-status-${course.lastResult || "waiting"}">${course.enabled !== false ? "参与选课" : "已跳过"}</span>
+        <span class="course-type-chip">${COURSE_TYPE_TEXT[course.courseType || "required"] || "必修"}</span>
         <span class="course-message">${course.lastMessage || "未开始"}</span>
       </div>
     </article>`).join("");
@@ -193,6 +209,7 @@ async function saveSnapshotCourses(courses) {
   const nextCourses = courses.map((course, index) => ({
     ...course,
     enabled: course.enabled !== false,
+    courseType: course.courseType || "required",
     order: index,
     lastResult: course.lastResult || "waiting",
     lastMessage: course.lastMessage || "未开始"
@@ -271,9 +288,9 @@ async function saveSnapshot() {
   setStatus(`已保存 ${response.snapshot.courses.length} 门课程`);
 }
 
-async function runSelection() {
+async function runSelection(courseType = "all") {
   await patchStep(6, "running");
-  const response = await sendToActiveTab({ type: "HNU_RUN_SELECTION" });
+  const response = await sendToActiveTab({ type: "HNU_RUN_SELECTION", courseType });
   if (!response.ok) {
     await patchStep(6, "error");
     throw new Error(response.error);
@@ -282,7 +299,8 @@ async function runSelection() {
   await patchStep(6, runState.paused ? "running" : "success");
   await refreshSnapshot(false);
   await refreshLogs(false);
-  setStatus(runState.paused ? `已暂停，本轮先处理了 ${response.results.length} 门` : `执行完成：${response.results.length} 门`);
+  const label = courseType === "all" ? "全部" : COURSE_TYPE_TEXT[courseType];
+  setStatus(runState.paused ? `已暂停，本轮先处理了 ${response.results.length} 门${label}课程` : `${label}课程执行完成：${response.results.length} 门`);
 }
 
 async function resumeSelection() {
@@ -328,6 +346,13 @@ async function resetTask() {
   renderLogs([]);
   renderRunState({}, null);
   setStatus("已重置本次任务");
+}
+
+async function updateCourseType(courseId, courseType) {
+  const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+  if (!snapshot?.courses?.length) return;
+  const courses = normalizeCourses(snapshot.courses).map(course => course.id === courseId ? { ...course, courseType } : course);
+  await saveSnapshotCourses(courses);
 }
 
 async function updateCourseEnabled(courseId, enabled) {
@@ -472,12 +497,23 @@ function bindSnapshotInteractions() {
 
   container.addEventListener("change", async event => {
     const target = event.target;
-    if (!target.matches("[data-action='toggle-course']")) return;
-    try {
-      await updateCourseEnabled(target.dataset.courseId, target.checked);
-      setStatus(target.checked ? "已加入正式选课队列" : "已从正式选课队列移除");
-    } catch (error) {
-      setStatus(error.message);
+    if (target.matches("[data-action='toggle-course']")) {
+      try {
+        await updateCourseEnabled(target.dataset.courseId, target.checked);
+        setStatus(target.checked ? "已加入正式选课队列" : "已从正式选课队列移除");
+      } catch (error) {
+        setStatus(error.message);
+      }
+      return;
+    }
+
+    if (target.matches("[data-action='change-course-type']")) {
+      try {
+        await updateCourseType(target.dataset.courseId, target.value);
+        setStatus(`已改为${COURSE_TYPE_TEXT[target.value] || "必修"}`);
+      } catch (error) {
+        setStatus(error.message);
+      }
     }
   });
 
@@ -524,7 +560,10 @@ bind("#autoNavigate", autoNavigate);
 bind("#toggleSelectionMode", toggleSelectionMode);
 bind("#saveSnapshot", saveSnapshot);
 bind("#refreshSnapshot", refreshSnapshot);
-bind("#runSelection", runSelection);
+bind("#runRequiredSelection", () => runSelection("required"));
+bind("#runElectiveSelection", () => runSelection("elective"));
+bind("#runPublicSelection", () => runSelection("public"));
+bind("#runAllSelection", () => runSelection("all"));
 bind("#pauseSelection", pauseSelection);
 bind("#resumeSelection", resumeSelection);
 bind("#stopSelection", stopSelection);

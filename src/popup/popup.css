@@ -286,6 +286,40 @@ button.mode-button.fast:hover {
   color: #64748b;
 }
 
+.course-type-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.course-type-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #475467;
+}
+
+.course-type-select {
+  min-width: 86px;
+  padding: 6px 10px;
+  border: 1px solid #dbe4f0;
+  border-radius: 10px;
+  color: #334155;
+  background: #fff;
+}
+
+.course-type-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #2459b8;
+  background: #eaf1ff;
+}
+
 .course-footer {
   display: flex;
   flex-wrap: wrap;

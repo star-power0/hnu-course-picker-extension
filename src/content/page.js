@@ -6,7 +6,8 @@ const HNU_PAGE = {
     table: "/xsxk/selectTable",
     bottom: "/xsxk/selectBottom",
     required: "/xsxkkc/getBxxkxx",
-    elective: "/xsxkkc/getXxxk"
+    elective: "/xsxkkc/getXxxk",
+    publicElective: "/xsxkkc/getGgxxkxk"
   },
   selectors: {
     scheduleTable: "table.display",
@@ -47,6 +48,7 @@ function getCurrentFrameKind() {
   if (isHnuPath(HNU_PAGE.paths.table)) return "schedule";
   if (isHnuPath(HNU_PAGE.paths.required)) return "requiredCourses";
   if (isHnuPath(HNU_PAGE.paths.elective)) return "electiveCourses";
+  if (isHnuPath(HNU_PAGE.paths.publicElective)) return "publicCourses";
   if (isHnuPath(HNU_PAGE.paths.bottom)) return "selectBottom";
   if (isHnuPath(HNU_PAGE.paths.selectMain)) return "selectMain";
   if (isHnuPath(HNU_PAGE.paths.roundList)) return "roundList";

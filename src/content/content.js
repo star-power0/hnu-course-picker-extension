@@ -4,6 +4,13 @@ const HNU_RUNTIME = {
   navigating: false
 };
 
+const HNU_COURSE_TYPES = {
+  required: "必修选课",
+  elective: "选修选课",
+  public: "公选课选课",
+  all: "全部课程"
+};
+
 const HNU_STEPS = [
   "打开教务官网",
   "等待登录完成",
@@ -27,6 +34,8 @@ function createSnapshotCourse(partial, index) {
     weekday: partial.weekday || "",
     period: partial.period || "",
     timeText: partial.timeText || "",
+    weeksText: partial.weeksText || "",
+    courseType: partial.courseType || "required",
     enabled: partial.enabled !== false,
     order: Number.isFinite(partial.order) ? partial.order : index,
     lastResult: partial.lastResult || "waiting",
@@ -80,6 +89,7 @@ async function getRunState() {
     nextIndex: 0,
     completedCount: 0,
     totalCount: 0,
+    activeCourseType: "all",
     lastAction: "idle"
   });
 }
@@ -300,8 +310,52 @@ function getScheduleDocument() {
   return getDocumentByPath(HNU_PAGE.paths.table);
 }
 
-function getCourseListDocument() {
-  return getDocumentByPath(HNU_PAGE.paths.required) || getDocumentByPath(HNU_PAGE.paths.elective);
+function getCourseListDocument(courseType = "required") {
+  if (courseType === "required") return getDocumentByPath(HNU_PAGE.paths.required);
+  if (courseType === "elective") return getDocumentByPath(HNU_PAGE.paths.elective);
+  if (courseType === "public") return getDocumentByPath(HNU_PAGE.paths.publicElective);
+  return getDocumentByPath(HNU_PAGE.paths.required) || getDocumentByPath(HNU_PAGE.paths.elective) || getDocumentByPath(HNU_PAGE.paths.publicElective);
+}
+
+function getBottomCourseListDocument() {
+  return getDocumentByPath(HNU_PAGE.paths.required)
+    || getDocumentByPath(HNU_PAGE.paths.elective)
+    || getDocumentByPath(HNU_PAGE.paths.publicElective)
+    || getDocumentByPath(HNU_PAGE.paths.bottom);
+}
+
+async function waitForCourseTypeDocument(courseType, timeout = 5000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (getCourseListDocument(courseType)) return true;
+    await sleep(300);
+  }
+  return false;
+}
+
+async function ensureCourseTypeTab(courseType) {
+  if (courseType === "all") return true;
+  const targetLabel = HNU_COURSE_TYPES[courseType];
+
+  const clicked = !!walkDocuments(document, rootDocument => {
+    const button = findButtonByText(rootDocument, targetLabel) || findClickableByText(rootDocument, targetLabel);
+    const clickable = getClickableElement(button);
+    if (!clickable) return null;
+    dispatchRealClick(clickable);
+    return clickable;
+  });
+
+  if (!clicked) return false;
+  await sleep(800);
+  return !!getBottomCourseListDocument();
+}
+
+function getCourseTypeText(courseType = "required") {
+  return HNU_COURSE_TYPES[courseType] || HNU_COURSE_TYPES.required;
+}
+
+function createCourseTypeMessage(courseType = "required") {
+  return courseType === "all" ? "全部模式" : `${getCourseTypeText(courseType)}模式`;
 }
 
 async function patchStep(step, status) {
@@ -712,9 +766,10 @@ async function markCourseResult(courses, courseId, result, message) {
 }
 
 async function queryCourse(course, rootDocument = document, timing = getSelectionTiming()) {
-  const courseInput = rootDocument.querySelector(HNU_PAGE.selectors.courseSearch);
-  const teacherInput = rootDocument.querySelector(HNU_PAGE.selectors.teacherSearch);
-  const listWindow = rootDocument.defaultView;
+  const queryDocument = rootDocument === document ? getBottomCourseListDocument() || rootDocument : rootDocument;
+  const courseInput = queryDocument.querySelector(HNU_PAGE.selectors.courseSearch);
+  const teacherInput = queryDocument.querySelector(HNU_PAGE.selectors.teacherSearch);
+  const listWindow = queryDocument.defaultView;
   if (!courseInput || !teacherInput || typeof listWindow.queryKxkcList !== "function") {
     throw new Error("当前页面不是可查询的选课列表页");
   }
@@ -725,7 +780,7 @@ async function queryCourse(course, rootDocument = document, timing = getSelectio
   teacherInput.dispatchEvent(new Event("input", { bubbles: true }));
   listWindow.queryKxkcList();
   await sleep(timing.queryWait);
-  return parseCourseRows(rootDocument);
+  return parseCourseRows(queryDocument);
 }
 
 async function runCourseSelection(courses, rootDocument = document, options = {}) {
@@ -735,7 +790,10 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
 
   const mode = await getSelectionMode();
   const timing = getSelectionTiming(mode);
-  const enabledCourses = normalizeSnapshotCourses(courses).filter(course => course.enabled !== false);
+  const scope = options.courseType || "all";
+  const enabledCourses = normalizeSnapshotCourses(courses)
+    .filter(course => course.enabled !== false)
+    .filter(course => scope === "all" ? true : (course.courseType || "required") === scope);
   const runState = await getRunState();
   const startIndex = options.resume ? Math.min(runState.nextIndex || 0, enabledCourses.length) : 0;
 
@@ -748,6 +806,7 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
     nextIndex: startIndex,
     completedCount: startIndex,
     totalCount: enabledCourses.length,
+    activeCourseType: scope,
     lastAction: options.resume ? "resume" : "run"
   });
 
@@ -770,6 +829,7 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
       }
 
       const course = enabledCourses[index];
+      const courseType = course.courseType || "required";
       await setRunState({
         running: true,
         paused: false,
@@ -781,8 +841,12 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
       });
 
       try {
-        await HnuStorage.appendLog({ level: "info", courseName: course.courseName, message: `开始查询（${mode === "fast" ? "快速" : "稳妥"}模式）` });
-        const rows = await queryCourse(course, rootDocument, timing);
+        const switched = await ensureCourseTypeTab(courseType);
+        if (!switched) throw new Error(`未找到${getCourseTypeText(courseType)}入口`);
+        const courseListDocument = getCourseListDocument(courseType);
+        if (!courseListDocument) throw new Error(`未打开${getCourseTypeText(courseType)}列表页`);
+        await HnuStorage.appendLog({ level: "info", courseName: course.courseName, message: `开始查询（${createCourseTypeMessage(courseType)} / ${mode === "fast" ? "快速" : "稳妥"}模式）` });
+        const rows = await queryCourse(course, courseListDocument, timing);
         const matches = rows.filter(row => courseMatchesSnapshot(row, course));
         const selectable = matches.filter(isSelectable);
 
@@ -792,20 +856,20 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
           selectable[0].actionLink.click();
           results.push({ courseName: course.courseName, status: "clicked", message: "已点击页面原生“选课”。若出现验证码或确认框，请手动完成；插件不会自动处理验证码。" });
           latestCourses = await markCourseResult(latestCourses, course.id, "success", "已点击页面原生“选课”");
-          await HnuStorage.appendLog({ level: "success", courseName: course.courseName, message: "唯一匹配，已点击页面原生“选课”" });
+          await HnuStorage.appendLog({ level: "success", courseName: course.courseName, message: `唯一匹配，已在${getCourseTypeText(courseType)}中点击页面原生“选课”` });
           await sleep(timing.clickWait);
         } else if (selectable.length > 1) {
           results.push({ courseName: course.courseName, status: "skipped", message: "多个可选匹配项，已跳过" });
           latestCourses = await markCourseResult(latestCourses, course.id, "warn", "多个可选匹配项，已跳过");
-          await HnuStorage.appendLog({ level: "warn", courseName: course.courseName, message: "多个可选匹配项，已跳过" });
+          await HnuStorage.appendLog({ level: "warn", courseName: course.courseName, message: `多个${getCourseTypeText(courseType)}可选匹配项，已跳过` });
         } else if (matches.length > 0) {
           results.push({ courseName: course.courseName, status: "skipped", message: "找到匹配项但不可选或已选" });
           latestCourses = await markCourseResult(latestCourses, course.id, "warn", "匹配项不可选或已选");
-          await HnuStorage.appendLog({ level: "warn", courseName: course.courseName, message: "匹配项不可选或已选" });
+          await HnuStorage.appendLog({ level: "warn", courseName: course.courseName, message: `匹配到${getCourseTypeText(courseType)}记录，但不可选或已选` });
         } else {
           results.push({ courseName: course.courseName, status: "missing", message: "未找到匹配课程" });
           latestCourses = await markCourseResult(latestCourses, course.id, "error", "未找到匹配课程");
-          await HnuStorage.appendLog({ level: "error", courseName: course.courseName, message: "未找到匹配课程" });
+          await HnuStorage.appendLog({ level: "error", courseName: course.courseName, message: `未在${getCourseTypeText(courseType)}中找到匹配课程` });
         }
       } catch (error) {
         results.push({ courseName: course.courseName, status: "error", message: error.message });
@@ -871,19 +935,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
     if (message.type === "HNU_RUN_SELECTION") {
       const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
-      const listDocument = getCourseListDocument();
+      const courseType = message.courseType || "all";
       if (!snapshot?.courses?.length) throw new Error("还没有保存课表快照");
-      if (!listDocument) throw new Error("请先打开必修选课或选修选课列表页");
-      sendResponse({ ok: true, results: await runCourseSelection(snapshot.courses, listDocument) });
+      sendResponse({ ok: true, results: await runCourseSelection(snapshot.courses, document, { courseType }) });
       return;
     }
 
     if (message.type === "HNU_RESUME_SELECTION") {
       const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
-      const listDocument = getCourseListDocument();
+      const runState = await getRunState();
       if (!snapshot?.courses?.length) throw new Error("还没有保存课表快照");
-      if (!listDocument) throw new Error("请先打开必修选课或选修选课列表页");
-      sendResponse({ ok: true, results: await runCourseSelection(snapshot.courses, listDocument, { resume: true }) });
+      sendResponse({ ok: true, results: await runCourseSelection(snapshot.courses, document, { resume: true, courseType: runState.activeCourseType || "all" }) });
       return;
     }
 
