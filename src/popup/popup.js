@@ -188,7 +188,14 @@ function renderLogs(logs = []) {
 async function saveSnapshotCourses(courses) {
   const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
   if (!snapshot) throw new Error("还没有保存课表快照");
-  const nextSnapshot = { ...snapshot, courses: normalizeCourses(courses) };
+  const nextCourses = courses.map((course, index) => ({
+    ...course,
+    enabled: course.enabled !== false,
+    order: index,
+    lastResult: course.lastResult || "waiting",
+    lastMessage: course.lastMessage || "未开始"
+  }));
+  const nextSnapshot = { ...snapshot, courses: nextCourses };
   await HnuStorage.set(HNU_STORAGE_KEYS.snapshot, nextSnapshot);
   renderSnapshot(nextSnapshot);
   return nextSnapshot;
