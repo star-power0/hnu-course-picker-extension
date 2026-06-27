@@ -1,0 +1,136 @@
+body {
+  min-width: 320px;
+  width: 100%;
+  margin: 0;
+  font-family: "Microsoft YaHei", system-ui, sans-serif;
+  color: #172033;
+  background: #f6f8fc;
+}
+
+main {
+  padding: 14px;
+}
+
+h1 {
+  margin: 0 0 10px;
+  font-size: 20px;
+}
+
+h2 {
+  margin: 14px 0 8px;
+  font-size: 15px;
+}
+
+button {
+  margin: 4px 4px 4px 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  background: #3b82ff;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #2468d8;
+}
+
+button.danger {
+  background: #dc2626;
+}
+
+button.danger:hover {
+  background: #b91c1c;
+}
+
+#status {
+  padding: 8px;
+  border-radius: 8px;
+  background: #eaf1ff;
+  color: #2459b8;
+}
+
+.steps {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid #e3e8f3;
+  border-radius: 10px;
+  background: #fff;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  font-size: 13px;
+  border-bottom: 1px dashed #e3e8f3;
+}
+
+.step:last-child {
+  border-bottom: 0;
+}
+
+.step-index {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #667085;
+  background: #eef2f7;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+
+.step-text {
+  flex: 1;
+}
+
+.step-waiting .step-index {
+  color: #667085;
+  background: #eef2f7;
+}
+
+.step-running .step-index {
+  color: #1d4ed8;
+  background: #dbeafe;
+}
+
+.step-success .step-index {
+  color: #fff;
+  background: #16a34a;
+}
+
+.step-error .step-index {
+  color: #fff;
+  background: #dc2626;
+}
+
+.step-success .step-text {
+  color: #15803d;
+}
+
+.step-error .step-text {
+  color: #b91c1c;
+}
+
+.panel {
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid #e3e8f3;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #667085;
+}

@@ -1,0 +1,161 @@
+.hnu-picker-highlight {
+  outline: 3px solid #ff8a00 !important;
+  outline-offset: -3px !important;
+  background: #fff7e6 !important;
+}
+
+#hnu-picker-float {
+  position: fixed;
+  left: 24px;
+  top: 120px;
+  z-index: 2147483647;
+  width: 380px;
+  color: #172033;
+  background: #f8fbff;
+  border: 1px solid #d9e5ff;
+  border-radius: 14px;
+  box-shadow: 0 12px 36px rgba(20, 35, 80, 0.18);
+  font-family: "Microsoft YaHei", system-ui, sans-serif;
+  overflow: hidden;
+}
+
+#hnu-picker-float.hnu-picker-minimized .hnu-picker-body {
+  display: none;
+}
+
+#hnu-picker-float .hnu-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  color: #fff;
+  background: #2563eb;
+  cursor: move;
+  user-select: none;
+}
+
+#hnu-picker-float .hnu-picker-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+#hnu-picker-float .hnu-picker-actions {
+  display: flex;
+  gap: 6px;
+}
+
+#hnu-picker-float .hnu-picker-icon-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+}
+
+#hnu-picker-float .hnu-picker-body {
+  padding: 12px;
+}
+
+#hnu-picker-float .hnu-picker-status {
+  margin: 0 0 8px;
+  padding: 8px;
+  border-radius: 8px;
+  color: #2459b8;
+  background: #eaf1ff;
+  font-size: 13px;
+}
+
+#hnu-picker-float .hnu-picker-steps {
+  margin: 0 0 10px;
+  padding: 8px;
+  list-style: none;
+  border: 1px solid #e3e8f3;
+  border-radius: 10px;
+  background: #fff;
+}
+
+#hnu-picker-float .hnu-picker-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 2px;
+  font-size: 13px;
+  border-bottom: 1px dashed #e3e8f3;
+}
+
+#hnu-picker-float .hnu-picker-step:last-child {
+  border-bottom: 0;
+}
+
+#hnu-picker-float .hnu-picker-step-index {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: #667085;
+  background: #eef2f7;
+  font-weight: 700;
+}
+
+#hnu-picker-float .hnu-picker-step-success .hnu-picker-step-index {
+  color: #fff;
+  background: #16a34a;
+}
+
+#hnu-picker-float .hnu-picker-step-error .hnu-picker-step-index {
+  color: #fff;
+  background: #dc2626;
+}
+
+#hnu-picker-float .hnu-picker-step-running .hnu-picker-step-index {
+  color: #1d4ed8;
+  background: #dbeafe;
+}
+
+#hnu-picker-float .hnu-picker-step-success {
+  color: #15803d;
+}
+
+#hnu-picker-float .hnu-picker-step-error {
+  color: #b91c1c;
+}
+
+#hnu-picker-float .hnu-picker-snapshot,
+#hnu-picker-float .hnu-picker-logs {
+  margin: 0 0 8px;
+  padding: 8px;
+  border: 1px solid #e3e8f3;
+  border-radius: 8px;
+  color: #344054;
+  background: #fff;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+#hnu-picker-float .hnu-picker-logs {
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+#hnu-picker-float .hnu-picker-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#hnu-picker-float .hnu-picker-button {
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  background: #3b82ff;
+  cursor: pointer;
+  font-size: 13px;
+}

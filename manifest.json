@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "海南大学选课助手",
+  "version": "0.1.0",
+  "description": "保存预选课表快照，并在正式选课时按快照辅助执行。",
+  "permissions": ["storage", "tabs", "scripting", "notifications", "sidePanel"],
+  "host_permissions": ["https://jxgl.hainanu.edu.cn/jsxsd/*"],
+  "action": {
+    "default_title": "海南大学选课助手"
+  },
+  "side_panel": {
+    "default_path": "src/popup/popup.html"
+  },
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://jxgl.hainanu.edu.cn/jsxsd/*"],
+      "js": [
+        "src/core/storage.js",
+        "src/core/matcher.js",
+        "src/content/page.js",
+        "src/content/content.js"
+      ],
+      "css": ["styles/content.css"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

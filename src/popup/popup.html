@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>海南大学选课助手</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <h1>海南大学选课助手</h1>
+    <p id="status">等待操作</p>
+
+    <section>
+      <h2>执行进度</h2>
+      <ol id="steps" class="steps"></ol>
+    </section>
+
+    <section>
+      <h2>入口</h2>
+      <button id="openOfficial">打开并进入选课中心</button>
+      <button id="autoNavigate">从当前页进入选课中心</button>
+    </section>
+
+    <section>
+      <h2>预选快照</h2>
+      <button id="saveSnapshot">保存当前课表快照</button>
+      <button id="refreshSnapshot">刷新快照信息</button>
+      <div id="snapshotInfo" class="panel">暂无快照</div>
+    </section>
+
+    <section>
+      <h2>正式选课</h2>
+      <button id="runSelection">开始按快照选课</button>
+      <button id="pauseSelection">暂停</button>
+      <p class="hint">只在唯一匹配且剩余容量大于 0 时点击页面原生“选课”。如学校要求验证码，请手动完成；插件不会识别验证码、不会绕过风控、不会保存账号密码。</p>
+    </section>
+
+    <section>
+      <h2>日志</h2>
+      <button id="refreshLogs">刷新日志</button>
+      <div id="logs" class="panel">暂无日志</div>
+    </section>
+
+    <section>
+      <h2>重置</h2>
+      <button id="resetTask" class="danger">重置本次任务</button>
+      <p class="hint">清空步骤状态、快照和日志，不影响学校账号登录。</p>
+    </section>
+  </main>
+  <script src="../core/storage.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
