@@ -435,7 +435,7 @@ async function finishPointerDrag(container, clientY) {
 function bindSnapshotInteractions() {
   const container = document.querySelector("#snapshotInfo");
   container.addEventListener("pointerdown", event => {
-    const blockedTarget = event.target.closest("input, button, label.course-toggle, .course-actions");
+    const blockedTarget = event.target.closest("input, button, select, option, label.course-toggle, .course-actions, .course-type-row");
     const card = event.target.closest(".course-card");
     if (!card || blockedTarget) {
       dragArmedCourseId = null;
