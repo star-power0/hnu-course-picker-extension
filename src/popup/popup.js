@@ -410,10 +410,13 @@ async function finishPointerDrag(container, clientY) {
 function bindSnapshotInteractions() {
   const container = document.querySelector("#snapshotInfo");
   container.addEventListener("pointerdown", event => {
-    const handle = event.target.closest("[data-action='drag-handle']");
-    const card = handle?.closest(".course-card");
-    dragArmedCourseId = handle?.dataset.courseId || null;
-    if (!card || !dragArmedCourseId) return;
+    const blockedTarget = event.target.closest("input, button, label.course-toggle, .course-actions");
+    const card = event.target.closest(".course-card");
+    if (!card || blockedTarget) {
+      dragArmedCourseId = null;
+      return;
+    }
+    dragArmedCourseId = card.dataset.courseId;
     activeDrag = {
       pointerId: event.pointerId,
       startY: event.clientY
@@ -421,7 +424,7 @@ function bindSnapshotInteractions() {
     dragCourseId = card.dataset.courseId;
     dragDropPosition = null;
     card.classList.add("dragging");
-    handle.setPointerCapture?.(event.pointerId);
+    card.setPointerCapture?.(event.pointerId);
     event.preventDefault();
   });
 

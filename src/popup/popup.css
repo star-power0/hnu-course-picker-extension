@@ -177,6 +177,7 @@ button.mode-button.fast:hover {
   border-radius: 14px;
   background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
   transform-origin: center center;
+  cursor: grab;
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.24s ease, opacity 0.24s ease, background 0.24s ease;
   will-change: transform, box-shadow;
 }
@@ -238,9 +239,18 @@ button.mode-button.fast:hover {
 .order-button,
 .drag-handle {
   margin: 0;
-  padding: 4px 8px;
-  color: #64748b;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #4b5563;
   background: #eef4ff;
+  border-radius: 12px;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
   box-shadow: none;
 }
 
@@ -255,6 +265,7 @@ button.mode-button.fast:hover {
 
 .drag-handle {
   cursor: grab;
+  font-size: 18px;
 }
 
 .order-button:hover:not(:disabled),
