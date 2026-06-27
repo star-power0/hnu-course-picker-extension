@@ -175,8 +175,8 @@
 }
 
 #hnu-picker-float .hnu-picker-log-success {
-  background: #ecfdf3;
-  border-color: #bbf7d0;
+  background: #f7fcf8;
+  border-color: #dcf3e3;
 }
 
 #hnu-picker-float .hnu-picker-log-warn {
@@ -202,7 +202,8 @@
 }
 
 #hnu-picker-float .hnu-picker-log-success .hnu-picker-log-badge {
-  background: #16a34a;
+  color: #166534;
+  background: #e8f7ec;
 }
 
 #hnu-picker-float .hnu-picker-log-warn .hnu-picker-log-badge {
