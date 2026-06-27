@@ -21,6 +21,7 @@ const SELECTION_MODE_TEXT = {
 };
 
 let dragCourseId = null;
+let dragDropPosition = null;
 
 async function getActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -148,13 +149,17 @@ function renderSnapshot(snapshot) {
 
   const courses = normalizeCourses(snapshot.courses);
   list.innerHTML = courses.map((course, index) => `
-    <article class="course-card course-card-${course.lastResult || "waiting"}" draggable="true" data-course-id="${course.id}">
+    <article class="course-card course-card-${course.lastResult || "waiting"}" data-course-id="${course.id}">
       <div class="course-card-top">
         <label class="course-toggle">
           <input type="checkbox" data-action="toggle-course" data-course-id="${course.id}" ${course.enabled !== false ? "checked" : ""}>
           <span>${index + 1}</span>
         </label>
-        <button class="drag-handle" data-course-id="${course.id}" title="拖动排序">⋮⋮</button>
+        <div class="course-actions">
+          <button class="order-button" data-action="move-up" data-course-id="${course.id}" ${index === 0 ? "disabled" : ""} title="上移">↑</button>
+          <button class="order-button" data-action="move-down" data-course-id="${course.id}" ${index === courses.length - 1 ? "disabled" : ""} title="下移">↓</button>
+          <button class="drag-handle" draggable="true" data-action="drag-handle" data-course-id="${course.id}" title="拖动排序">⋮⋮</button>
+        </div>
       </div>
       <div class="course-title">${course.courseName}</div>
       <div class="course-meta">${course.teacher || "未识别教师"} / ${course.timeText || "未识别时间"}${course.group ? ` / ${course.group}` : ""}</div>
@@ -324,16 +329,31 @@ async function updateCourseEnabled(courseId, enabled) {
   renderRunState(await loadRunState(), { ...snapshot, courses });
 }
 
-async function reorderCourses(targetCourseId) {
+async function reorderCourses(targetCourseId, position = "before") {
   if (!dragCourseId || dragCourseId === targetCourseId) return;
   const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
   if (!snapshot?.courses?.length) return;
   const courses = normalizeCourses(snapshot.courses);
   const fromIndex = courses.findIndex(course => course.id === dragCourseId);
-  const toIndex = courses.findIndex(course => course.id === targetCourseId);
-  if (fromIndex < 0 || toIndex < 0) return;
+  const targetIndex = courses.findIndex(course => course.id === targetCourseId);
+  if (fromIndex < 0 || targetIndex < 0) return;
+
   const [moved] = courses.splice(fromIndex, 1);
-  courses.splice(toIndex, 0, moved);
+  const baseIndex = courses.findIndex(course => course.id === targetCourseId);
+  const insertIndex = position === "after" ? baseIndex + 1 : baseIndex;
+  courses.splice(insertIndex, 0, moved);
+  await saveSnapshotCourses(courses);
+}
+
+async function moveCourse(courseId, offset) {
+  const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+  if (!snapshot?.courses?.length) return;
+  const courses = normalizeCourses(snapshot.courses);
+  const index = courses.findIndex(course => course.id === courseId);
+  const nextIndex = index + offset;
+  if (index < 0 || nextIndex < 0 || nextIndex >= courses.length) return;
+  const [moved] = courses.splice(index, 1);
+  courses.splice(nextIndex, 0, moved);
   await saveSnapshotCourses(courses);
 }
 
@@ -345,6 +365,12 @@ function bind(id, handler) {
     } catch (error) {
       setStatus(error.message);
     }
+  });
+}
+
+function clearDropIndicators(container) {
+  container.querySelectorAll(".course-card").forEach(item => {
+    item.classList.remove("drop-target", "drop-before", "drop-after");
   });
 }
 
@@ -361,10 +387,27 @@ function bindSnapshotInteractions() {
     }
   });
 
+  container.addEventListener("click", async event => {
+    const button = event.target.closest("[data-action='move-up'], [data-action='move-down']");
+    if (!button) return;
+    try {
+      await moveCourse(button.dataset.courseId, button.dataset.action === "move-up" ? -1 : 1);
+      setStatus(button.dataset.action === "move-up" ? "已上移课程" : "已下移课程");
+    } catch (error) {
+      setStatus(error.message);
+    }
+  });
+
   container.addEventListener("dragstart", event => {
-    const card = event.target.closest(".course-card");
+    const handle = event.target.closest("[data-action='drag-handle']");
+    if (!handle) {
+      event.preventDefault();
+      return;
+    }
+    const card = handle.closest(".course-card");
     if (!card) return;
     dragCourseId = card.dataset.courseId;
+    dragDropPosition = null;
     card.classList.add("dragging");
     event.dataTransfer.effectAllowed = "move";
   });
@@ -372,34 +415,38 @@ function bindSnapshotInteractions() {
   container.addEventListener("dragend", event => {
     const card = event.target.closest(".course-card");
     if (card) card.classList.remove("dragging");
+    clearDropIndicators(container);
     dragCourseId = null;
+    dragDropPosition = null;
   });
 
   container.addEventListener("dragover", event => {
     if (!dragCourseId) return;
+    const card = event.target.closest(".course-card");
+    if (!card || card.dataset.courseId === dragCourseId) return;
     event.preventDefault();
-    const card = event.target.closest(".course-card");
-    if (!card) return;
-    container.querySelectorAll(".course-card").forEach(item => item.classList.remove("drop-target"));
-    if (card.dataset.courseId !== dragCourseId) card.classList.add("drop-target");
-  });
-
-  container.addEventListener("dragleave", event => {
-    const card = event.target.closest(".course-card");
-    if (card) card.classList.remove("drop-target");
+    const rect = card.getBoundingClientRect();
+    const offsetY = event.clientY - rect.top;
+    dragDropPosition = offsetY > rect.height / 2 ? "after" : "before";
+    clearDropIndicators(container);
+    card.classList.add("drop-target", dragDropPosition === "after" ? "drop-after" : "drop-before");
   });
 
   container.addEventListener("drop", async event => {
     if (!dragCourseId) return;
     event.preventDefault();
     const card = event.target.closest(".course-card");
-    container.querySelectorAll(".course-card").forEach(item => item.classList.remove("drop-target"));
-    if (!card) return;
+    const position = dragDropPosition || "before";
+    clearDropIndicators(container);
+    if (!card || card.dataset.courseId === dragCourseId) return;
     try {
-      await reorderCourses(card.dataset.courseId);
-      setStatus("已更新课程优先级顺序");
+      await reorderCourses(card.dataset.courseId, position);
+      setStatus(position === "after" ? "已移动到目标课程下方" : "已移动到目标课程上方");
     } catch (error) {
       setStatus(error.message);
+    } finally {
+      dragCourseId = null;
+      dragDropPosition = null;
     }
   });
 }
