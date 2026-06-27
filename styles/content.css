@@ -9,11 +9,11 @@
   left: 24px;
   top: 120px;
   z-index: 2147483647;
-  width: 380px;
+  width: 390px;
   color: #172033;
   background: #f8fbff;
   border: 1px solid #d9e5ff;
-  border-radius: 14px;
+  border-radius: 16px;
   box-shadow: 0 12px 36px rgba(20, 35, 80, 0.18);
   font-family: "Microsoft YaHei", system-ui, sans-serif;
   overflow: hidden;
@@ -60,13 +60,22 @@
   padding: 12px;
 }
 
-#hnu-picker-float .hnu-picker-status {
+#hnu-picker-float .hnu-picker-status,
+#hnu-picker-float .hnu-picker-progress,
+#hnu-picker-float .hnu-picker-snapshot {
   margin: 0 0 8px;
-  padding: 8px;
-  border-radius: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
   color: #2459b8;
   background: #eaf1ff;
   font-size: 13px;
+}
+
+#hnu-picker-float .hnu-picker-progress,
+#hnu-picker-float .hnu-picker-snapshot {
+  color: #334155;
+  background: #ffffff;
+  border: 1px solid #e3e8f3;
 }
 
 #hnu-picker-float .hnu-picker-steps {
@@ -126,36 +135,104 @@
   color: #b91c1c;
 }
 
-#hnu-picker-float .hnu-picker-snapshot,
-#hnu-picker-float .hnu-picker-logs {
-  margin: 0 0 8px;
-  padding: 8px;
-  border: 1px solid #e3e8f3;
-  border-radius: 8px;
-  color: #344054;
-  background: #fff;
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-#hnu-picker-float .hnu-picker-logs {
-  max-height: 150px;
-  overflow: auto;
-  white-space: pre-wrap;
-}
-
+#hnu-picker-float .hnu-picker-mode-row,
 #hnu-picker-float .hnu-picker-buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-bottom: 8px;
 }
 
 #hnu-picker-float .hnu-picker-button {
-  padding: 7px 9px;
+  padding: 7px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 9px;
   color: #fff;
   background: #3b82ff;
   cursor: pointer;
   font-size: 13px;
+}
+
+#hnu-picker-float .hnu-picker-mode-button.is-fast {
+  background: #f97316;
+}
+
+#hnu-picker-float .hnu-picker-logs {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+#hnu-picker-float .hnu-picker-log {
+  display: flex;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: #eff6ff;
+}
+
+#hnu-picker-float .hnu-picker-log-success {
+  background: #ecfdf3;
+  border-color: #bbf7d0;
+}
+
+#hnu-picker-float .hnu-picker-log-warn {
+  background: #fff7ed;
+  border-color: #fed7aa;
+}
+
+#hnu-picker-float .hnu-picker-log-error {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+#hnu-picker-float .hnu-picker-log-badge {
+  display: inline-flex;
+  align-items: center;
+  height: fit-content;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  background: #3b82ff;
+}
+
+#hnu-picker-float .hnu-picker-log-success .hnu-picker-log-badge {
+  background: #16a34a;
+}
+
+#hnu-picker-float .hnu-picker-log-warn .hnu-picker-log-badge {
+  background: #f97316;
+}
+
+#hnu-picker-float .hnu-picker-log-error .hnu-picker-log-badge {
+  background: #dc2626;
+}
+
+#hnu-picker-float .hnu-picker-log-main {
+  min-width: 0;
+}
+
+#hnu-picker-float .hnu-picker-log-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #172033;
+}
+
+#hnu-picker-float .hnu-picker-log-message {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #475467;
+}
+
+#hnu-picker-float .hnu-picker-log-empty {
+  padding: 8px 10px;
+  border: 1px solid #e3e8f3;
+  border-radius: 10px;
+  color: #667085;
+  background: #fff;
 }
