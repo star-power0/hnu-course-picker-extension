@@ -22,6 +22,7 @@ const SELECTION_MODE_TEXT = {
 
 let dragCourseId = null;
 let dragDropPosition = null;
+let dragArmedCourseId = null;
 
 async function getActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -149,7 +150,7 @@ function renderSnapshot(snapshot) {
 
   const courses = normalizeCourses(snapshot.courses);
   list.innerHTML = courses.map((course, index) => `
-    <article class="course-card course-card-${course.lastResult || "waiting"}" data-course-id="${course.id}">
+    <article class="course-card course-card-${course.lastResult || "waiting"}" draggable="true" data-course-id="${course.id}">
       <div class="course-card-top">
         <label class="course-toggle">
           <input type="checkbox" data-action="toggle-course" data-course-id="${course.id}" ${course.enabled !== false ? "checked" : ""}>
@@ -383,6 +384,19 @@ function clearDropIndicators(container) {
 
 function bindSnapshotInteractions() {
   const container = document.querySelector("#snapshotInfo");
+  container.addEventListener("pointerdown", event => {
+    const handle = event.target.closest("[data-action='drag-handle']");
+    dragArmedCourseId = handle?.dataset.courseId || null;
+  });
+
+  container.addEventListener("pointerup", () => {
+    dragArmedCourseId = null;
+  });
+
+  container.addEventListener("pointercancel", () => {
+    dragArmedCourseId = null;
+  });
+
   container.addEventListener("change", async event => {
     const target = event.target;
     if (!target.matches("[data-action='toggle-course']")) return;
@@ -406,17 +420,16 @@ function bindSnapshotInteractions() {
   });
 
   container.addEventListener("dragstart", event => {
-    const handle = event.target.closest("[data-action='drag-handle']");
-    if (!handle) {
+    const card = event.target.closest(".course-card");
+    if (!card || dragArmedCourseId !== card.dataset.courseId) {
       event.preventDefault();
       return;
     }
-    const card = handle.closest(".course-card");
-    if (!card) return;
     dragCourseId = card.dataset.courseId;
     dragDropPosition = null;
     card.classList.add("dragging");
     event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", dragCourseId);
   });
 
   container.addEventListener("dragend", event => {
@@ -425,6 +438,7 @@ function bindSnapshotInteractions() {
     clearDropIndicators(container);
     dragCourseId = null;
     dragDropPosition = null;
+    dragArmedCourseId = null;
   });
 
   container.addEventListener("dragover", event => {
