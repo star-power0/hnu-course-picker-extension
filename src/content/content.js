@@ -512,6 +512,67 @@ async function runPendingAutoNavigate() {
   await autoNavigateToSelectionCenter();
 }
 
+function extractScheduleWeeks(text) {
+  const normalized = normalizeText(text);
+  const match = normalized.match(/(\d+(?:-\d+)?周(?:,\d+(?:-\d+)?周)*)/);
+  return match ? match[1] : "";
+}
+
+function parseScheduleCardEntries(card) {
+  const rawLines = normalizeText(card.innerText || "")
+    .split(/\n+/)
+    .map(line => normalizeText(line))
+    .filter(Boolean);
+
+  const entries = [];
+  let current = null;
+
+  rawLines.forEach(line => {
+    if (line.startsWith("教师:")) {
+      if (!current) current = { rawCourseName: "", teacher: "", weeksText: "" };
+      current.teacher = parseTeacher(line);
+      return;
+    }
+
+    const weeksText = extractScheduleWeeks(line);
+    if (weeksText) {
+      if (!current) current = { rawCourseName: "", teacher: "", weeksText: "" };
+      current.weeksText = weeksText;
+      return;
+    }
+
+    if (!current || current.teacher) {
+      if (current?.rawCourseName && current.teacher) entries.push(current);
+      current = {
+        rawCourseName: line,
+        teacher: "",
+        weeksText: weeksText || ""
+      };
+      return;
+    }
+
+    current.rawCourseName = `${current.rawCourseName}${line}`;
+  });
+
+  if (current?.rawCourseName && current.teacher) entries.push(current);
+
+  if (!entries.length) {
+    const title = normalizeText(card.querySelector(HNU_PAGE.selectors.scheduleTitle)?.innerText || "");
+    const teacherLine = Array.from(card.querySelectorAll("span"))
+      .map(span => normalizeText(span.innerText))
+      .find(text => text.startsWith("教师:"));
+    if (title && teacherLine) {
+      entries.push({
+        rawCourseName: title,
+        teacher: parseTeacher(teacherLine),
+        weeksText: extractScheduleWeeks(card.innerText || "")
+      });
+    }
+  }
+
+  return entries;
+}
+
 function parseScheduleSnapshot(rootDocument = document) {
   const table = rootDocument.querySelector(HNU_PAGE.selectors.scheduleTable);
   if (!table) return [];
@@ -527,22 +588,21 @@ function parseScheduleSnapshot(rootDocument = document) {
     cells.slice(1).forEach((cell, dayIndex) => {
       const cards = Array.from(cell.querySelectorAll(HNU_PAGE.selectors.scheduleCard));
       cards.forEach(card => {
-        const title = normalizeText(card.querySelector(HNU_PAGE.selectors.scheduleTitle)?.innerText || "");
-        const teacherLine = Array.from(card.querySelectorAll("span"))
-          .map(span => normalizeText(span.innerText))
-          .find(text => text.startsWith("教师"));
-        if (!title || !teacherLine) return;
-
-        courses.push({
-          id: crypto.randomUUID(),
-          courseName: normalizeCourseName(title),
-          rawCourseName: title,
-          group: extractGroup(title),
-          teacher: parseTeacher(teacherLine),
-          weekday: getWeekdayFromIndex(dayIndex),
-          period,
-          timeText: `${getWeekdayFromIndex(dayIndex)} ${period}`,
-          enabled: true
+        const entries = parseScheduleCardEntries(card);
+        entries.forEach(entry => {
+          if (!entry.rawCourseName || !entry.teacher) return;
+          courses.push({
+            id: crypto.randomUUID(),
+            courseName: normalizeCourseName(entry.rawCourseName),
+            rawCourseName: entry.rawCourseName,
+            group: extractGroup(entry.rawCourseName),
+            teacher: entry.teacher,
+            weeksText: entry.weeksText || "",
+            weekday: getWeekdayFromIndex(dayIndex),
+            period,
+            timeText: `${getWeekdayFromIndex(dayIndex)} ${period}`,
+            enabled: true
+          });
         });
       });
     });
@@ -554,7 +614,7 @@ function parseScheduleSnapshot(rootDocument = document) {
 function dedupeSnapshot(courses) {
   const seen = new Set();
   return normalizeSnapshotCourses(courses.filter(course => {
-    const key = [course.courseName, course.teacher, course.weekday, course.period, course.group].join("|");
+    const key = [course.courseName, course.teacher, course.weekday, course.period, course.group, course.weeksText].join("|");
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

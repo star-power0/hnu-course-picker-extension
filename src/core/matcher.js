@@ -33,8 +33,9 @@ function courseMatchesSnapshot(row, snapshot) {
   const timeMatches = snapshot.weekday && snapshot.period
     ? includesLoose(row.timeText, snapshot.weekday) && includesLoose(row.timeText, snapshot.period)
     : includesLoose(row.timeText, snapshot.timeText);
+  const weeksMatches = !snapshot.weeksText || includesLoose(row.timeText, snapshot.weeksText) || includesLoose(row.courseName, snapshot.weeksText);
 
-  return nameMatches && teacherMatches && groupMatches && timeMatches;
+  return nameMatches && teacherMatches && groupMatches && timeMatches && weeksMatches;
 }
 
 function isSelectable(row) {
