@@ -519,15 +519,20 @@ function extractScheduleWeeks(text) {
 }
 
 function parseScheduleCardEntries(card) {
-  const rawLines = normalizeText(card.innerText || "")
-    .split(/\n+/)
+  const rawLines = String(card.innerText || "")
+    .split(/\r?\n+/)
     .map(line => normalizeText(line))
     .filter(Boolean);
 
+  const spanLines = Array.from(card.querySelectorAll("span"))
+    .map(span => normalizeText(span.innerText))
+    .filter(Boolean);
+
+  const lines = rawLines.length > 1 ? rawLines : spanLines;
   const entries = [];
   let current = null;
 
-  rawLines.forEach(line => {
+  lines.forEach(line => {
     if (line.startsWith("教师:")) {
       if (!current) current = { rawCourseName: "", teacher: "", weeksText: "" };
       current.teacher = parseTeacher(line);
@@ -535,7 +540,7 @@ function parseScheduleCardEntries(card) {
     }
 
     const weeksText = extractScheduleWeeks(line);
-    if (weeksText) {
+    if (weeksText && !current?.teacher) {
       if (!current) current = { rawCourseName: "", teacher: "", weeksText: "" };
       current.weeksText = weeksText;
       return;
