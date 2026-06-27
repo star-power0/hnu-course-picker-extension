@@ -9,6 +9,17 @@ const STEPS = [
   "按快照正式选课"
 ];
 
+const SELECTION_MODE_TEXT = {
+  safe: {
+    label: "稳妥模式",
+    hint: "稳妥模式默认开启，约 3.5 秒处理一门，更稳。"
+  },
+  fast: {
+    label: "快速模式",
+    hint: "快速模式约 1.7 秒处理一门，适合页面响应稳定时使用。"
+  }
+};
+
 async function getActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   return tab;
@@ -82,6 +93,28 @@ function renderSnapshot(snapshot) {
   target.textContent = snapshot.courses
     .map((course, index) => `${index + 1}. ${course.courseName} / ${course.teacher} / ${course.timeText}${course.group ? ` / ${course.group}` : ""}`)
     .join("\n");
+}
+
+function renderSelectionMode(mode = "safe") {
+  const safeMode = mode === "fast" ? "fast" : "safe";
+  const button = document.querySelector("#toggleSelectionMode");
+  const hint = document.querySelector("#selectionModeHint");
+  button.textContent = SELECTION_MODE_TEXT[safeMode].label;
+  button.classList.toggle("fast", safeMode === "fast");
+  hint.textContent = SELECTION_MODE_TEXT[safeMode].hint;
+}
+
+async function loadSelectionMode() {
+  const mode = await HnuStorage.get(HNU_STORAGE_KEYS.selectionMode, "safe");
+  renderSelectionMode(mode);
+}
+
+async function toggleSelectionMode() {
+  const current = await HnuStorage.get(HNU_STORAGE_KEYS.selectionMode, "safe");
+  const next = current === "fast" ? "safe" : "fast";
+  await HnuStorage.set(HNU_STORAGE_KEYS.selectionMode, next);
+  renderSelectionMode(next);
+  setStatus(`已切换为${SELECTION_MODE_TEXT[next].label}`);
 }
 
 async function refreshSnapshot(showStatus = true) {
@@ -161,10 +194,12 @@ async function resetTask() {
     HnuStorage.remove(HNU_STORAGE_KEYS.state),
     HnuStorage.remove(HNU_STORAGE_KEYS.snapshot),
     HnuStorage.remove(HNU_STORAGE_KEYS.logs),
+    HnuStorage.remove(HNU_STORAGE_KEYS.selectionMode),
     chrome.storage.local.remove("hnuCoursePicker.autoNavigate")
   ]);
   renderSteps({ steps: {} });
   renderSnapshot(null);
+  renderSelectionMode("safe");
   await refreshLogs(false);
   setStatus("已重置本次任务");
 }
@@ -194,10 +229,15 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   if (changes[HNU_STORAGE_KEYS.logs]) {
     refreshLogs(false);
   }
+
+  if (changes[HNU_STORAGE_KEYS.selectionMode]) {
+    renderSelectionMode(changes[HNU_STORAGE_KEYS.selectionMode].newValue || "safe");
+  }
 });
 
 bind("#openOfficial", openOfficial);
 bind("#autoNavigate", autoNavigate);
+bind("#toggleSelectionMode", toggleSelectionMode);
 bind("#saveSnapshot", saveSnapshot);
 bind("#refreshSnapshot", refreshSnapshot);
 bind("#runSelection", runSelection);
@@ -206,6 +246,7 @@ bind("#refreshLogs", refreshLogs);
 bind("#resetTask", resetTask);
 
 loadState().then(renderSteps);
+loadSelectionMode();
 refreshSnapshot(false);
 refreshLogs(false);
 setStatus("侧边栏会保持打开。执行保存快照或开始选课前，请先切换到教务系统标签页。");

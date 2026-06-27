@@ -1,7 +1,8 @@
 const HNU_STORAGE_KEYS = {
   snapshot: "hnuCoursePicker.snapshot",
   logs: "hnuCoursePicker.logs",
-  state: "hnuCoursePicker.state"
+  state: "hnuCoursePicker.state",
+  selectionMode: "hnuCoursePicker.selectionMode"
 };
 
 const HnuStorage = {

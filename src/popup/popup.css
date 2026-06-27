@@ -43,6 +43,19 @@ button.danger:hover {
   background: #b91c1c;
 }
 
+button.mode-button {
+  min-width: 92px;
+  background: #2563eb;
+}
+
+button.mode-button.fast {
+  background: #f97316;
+}
+
+button.mode-button.fast:hover {
+  background: #ea580c;
+}
+
 #status {
   padding: 8px;
   border-radius: 8px;

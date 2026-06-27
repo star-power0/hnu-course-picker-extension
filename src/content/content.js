@@ -489,7 +489,13 @@ async function saveCurrentScheduleSnapshot() {
   return snapshot;
 }
 
-async function queryCourse(course, rootDocument = document) {
+function getSelectionTiming(mode = "safe") {
+  return mode === "fast"
+    ? { queryWait: 800, clickWait: 600, betweenWait: 300 }
+    : { queryWait: 1500, clickWait: 1200, betweenWait: 800 };
+}
+
+async function queryCourse(course, rootDocument = document, timing = getSelectionTiming()) {
   const courseInput = rootDocument.querySelector(HNU_PAGE.selectors.courseSearch);
   const teacherInput = rootDocument.querySelector(HNU_PAGE.selectors.teacherSearch);
   const listWindow = rootDocument.defaultView;
@@ -502,7 +508,7 @@ async function queryCourse(course, rootDocument = document) {
   courseInput.dispatchEvent(new Event("input", { bubbles: true }));
   teacherInput.dispatchEvent(new Event("input", { bubbles: true }));
   listWindow.queryKxkcList();
-  await sleep(1800);
+  await sleep(timing.queryWait);
   return parseCourseRows(rootDocument);
 }
 
@@ -510,6 +516,9 @@ async function runCourseSelection(courses, rootDocument = document) {
   if (HNU_RUNTIME.running) {
     throw new Error("选课任务正在运行，请勿重复点击。若需要停止，请先点“暂停”。");
   }
+
+  const mode = await HnuStorage.get(HNU_STORAGE_KEYS.selectionMode, "safe");
+  const timing = getSelectionTiming(mode);
 
   HNU_RUNTIME.running = true;
   HNU_RUNTIME.paused = false;
@@ -520,8 +529,8 @@ async function runCourseSelection(courses, rootDocument = document) {
       if (!HNU_RUNTIME.running || HNU_RUNTIME.paused) break;
 
       try {
-        await HnuStorage.appendLog({ level: "info", courseName: course.courseName, message: "开始查询" });
-        const rows = await queryCourse(course, rootDocument);
+        await HnuStorage.appendLog({ level: "info", courseName: course.courseName, message: `开始查询（${mode === "fast" ? "快速" : "稳妥"}模式）` });
+        const rows = await queryCourse(course, rootDocument, timing);
         const matches = rows.filter(row => courseMatchesSnapshot(row, course));
         const selectable = matches.filter(isSelectable);
 
@@ -531,7 +540,7 @@ async function runCourseSelection(courses, rootDocument = document) {
           selectable[0].actionLink.click();
           results.push({ courseName: course.courseName, status: "clicked", message: "已点击页面原生“选课”。若出现验证码或确认框，请手动完成；插件不会自动处理验证码。" });
           await HnuStorage.appendLog({ level: "success", courseName: course.courseName, message: "唯一匹配，已点击页面原生“选课”" });
-          await sleep(1600);
+          await sleep(timing.clickWait);
         } else if (selectable.length > 1) {
           results.push({ courseName: course.courseName, status: "paused", message: "多个可选匹配项，已暂停" });
           await HnuStorage.appendLog({ level: "warn", courseName: course.courseName, message: "多个可选匹配项，暂停" });
@@ -549,7 +558,7 @@ async function runCourseSelection(courses, rootDocument = document) {
         await HnuStorage.appendLog({ level: "error", courseName: course.courseName, message: error.message });
       }
 
-      await sleep(1000);
+      await sleep(timing.betweenWait);
     }
 
     return results;
