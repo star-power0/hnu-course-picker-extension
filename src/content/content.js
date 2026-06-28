@@ -786,16 +786,20 @@ async function markCourseResult(courses, courseId, result, message) {
 }
 
 async function queryCourse(course, rootDocument = document, timing = getSelectionTiming()) {
-  const queryDocument = rootDocument === document ? getBottomCourseListDocument() || rootDocument : rootDocument;
+  const queryDocument = getBottomCourseListDocument() || (rootDocument === document ? rootDocument : rootDocument);
+  const listWindow = getBottomCourseListWindow() || queryDocument.defaultView;
   const courseInput = queryDocument.querySelector(HNU_PAGE.selectors.courseSearch);
   const teacherInput = queryDocument.querySelector(HNU_PAGE.selectors.teacherSearch);
-  const listWindow = queryDocument.defaultView;
-  if (!courseInput || !teacherInput || typeof listWindow.queryKxkcList !== "function") {
+  if (!courseInput || !teacherInput || typeof listWindow?.queryKxkcList !== "function") {
     throw new Error("当前页面不是可查询的选课列表页");
   }
 
   courseInput.value = course.courseName;
   teacherInput.value = course.teacher || "";
+  if (listWindow.$) {
+    listWindow.$("#kcxx").val(course.courseName);
+    listWindow.$("#skls").val(course.teacher || "");
+  }
   courseInput.dispatchEvent(new Event("input", { bubbles: true }));
   teacherInput.dispatchEvent(new Event("input", { bubbles: true }));
   listWindow.queryKxkcList();
