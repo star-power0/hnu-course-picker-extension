@@ -790,7 +790,8 @@ async function queryCourse(course, rootDocument = document, timing = getSelectio
   const listWindow = getBottomCourseListWindow() || queryDocument.defaultView;
   const courseInput = queryDocument.querySelector(HNU_PAGE.selectors.courseSearch);
   const teacherInput = queryDocument.querySelector(HNU_PAGE.selectors.teacherSearch);
-  if (!courseInput || !teacherInput || typeof listWindow?.queryKxkcList !== "function") {
+  const queryButton = findButtonByText(queryDocument, "查询") || findClickableByText(queryDocument, "查询");
+  if (!courseInput || !teacherInput || (!queryButton && typeof listWindow?.queryKxkcList !== "function")) {
     throw new Error("当前页面不是可查询的选课列表页");
   }
 
@@ -802,8 +803,16 @@ async function queryCourse(course, rootDocument = document, timing = getSelectio
   }
   courseInput.dispatchEvent(new Event("input", { bubbles: true }));
   teacherInput.dispatchEvent(new Event("input", { bubbles: true }));
-  listWindow.queryKxkcList();
-  await sleep(timing.queryWait);
+  courseInput.dispatchEvent(new Event("change", { bubbles: true }));
+  teacherInput.dispatchEvent(new Event("change", { bubbles: true }));
+
+  if (queryButton) {
+    dispatchRealClick(getClickableElement(queryButton));
+  } else {
+    listWindow.queryKxkcList();
+  }
+
+  await sleep(timing.queryWait + (timing.betweenWait >= 800 ? 500 : 200));
   return parseCourseRows(queryDocument);
 }
 
