@@ -310,18 +310,27 @@ function getScheduleDocument() {
   return getDocumentByPath(HNU_PAGE.paths.table);
 }
 
+function getBottomCourseListFrame() {
+  return HnuPage.getBottomListFrame?.() || null;
+}
+
+function getBottomCourseListDocument() {
+  return getBottomCourseListFrame()?.contentDocument || null;
+}
+
+function getBottomCourseListWindow() {
+  return getBottomCourseListFrame()?.contentWindow || null;
+}
+
 function getCourseListDocument(courseType = "required") {
+  const bottomDocument = getBottomCourseListDocument();
+  if (bottomDocument?.querySelector(HNU_PAGE.selectors.courseSearch) && bottomDocument?.querySelector(HNU_PAGE.selectors.resultTable)) {
+    return bottomDocument;
+  }
   if (courseType === "required") return getDocumentByPath(HNU_PAGE.paths.required);
   if (courseType === "elective") return getDocumentByPath(HNU_PAGE.paths.elective);
   if (courseType === "public") return getDocumentByPath(HNU_PAGE.paths.publicElective);
   return getDocumentByPath(HNU_PAGE.paths.required) || getDocumentByPath(HNU_PAGE.paths.elective) || getDocumentByPath(HNU_PAGE.paths.publicElective);
-}
-
-function getBottomCourseListDocument() {
-  return getDocumentByPath(HNU_PAGE.paths.required)
-    || getDocumentByPath(HNU_PAGE.paths.elective)
-    || getDocumentByPath(HNU_PAGE.paths.publicElective)
-    || getDocumentByPath(HNU_PAGE.paths.bottom);
 }
 
 async function waitForCourseTypeDocument(courseType, timeout = 5000) {

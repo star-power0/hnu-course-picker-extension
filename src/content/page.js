@@ -55,8 +55,25 @@ function getCurrentFrameKind() {
   return "unknown";
 }
 
+function getSelectBottomFrame() {
+  return findNestedFrame(HNU_PAGE.paths.bottom);
+}
+
+function getNestedFrameById(rootDocument, frameId) {
+  return rootDocument?.querySelector(`iframe#${frameId}`) || null;
+}
+
+function getBottomListFrame() {
+  const bottomFrame = getSelectBottomFrame();
+  const bottomDocument = bottomFrame?.contentDocument;
+  if (!bottomDocument) return null;
+  return getNestedFrameById(bottomDocument, "selectTable");
+}
+
 window.HnuPage = {
   config: HNU_PAGE,
   findNestedFrame,
-  getCurrentFrameKind
+  getCurrentFrameKind,
+  getSelectBottomFrame,
+  getBottomListFrame
 };
