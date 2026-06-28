@@ -359,9 +359,16 @@ async function waitForCourseTypeDocument(courseType, timeout = 5000) {
 async function ensureCourseTypeTab(courseType) {
   if (courseType === "all") return true;
   const targetCode = HNU_COURSE_TYPE_CODES[courseType];
+  const targetLabel = HNU_COURSE_TYPES[courseType];
   const bottomFrame = HnuPage.getSelectBottomFrame?.();
   const bottomDocument = bottomFrame?.contentDocument;
   if (!bottomDocument) return false;
+
+  const activeTab = bottomDocument.querySelector("li.layui-this");
+  const activeText = normalizeText(activeTab?.innerText || "");
+  if (activeText === targetLabel && getCourseListDocument(courseType)) {
+    return true;
+  }
 
   const targetTab = bottomDocument.querySelector(`li[onclick*="${targetCode}"]`);
   if (!targetTab) return false;
