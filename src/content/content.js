@@ -795,16 +795,24 @@ async function queryCourse(course, rootDocument = document, timing = getSelectio
     throw new Error("当前页面不是可查询的选课列表页");
   }
 
-  courseInput.value = course.courseName;
-  teacherInput.value = course.teacher || "";
+  const setLikeUser = (input, value) => {
+    input.focus();
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    input.blur();
+  };
+
+  setLikeUser(courseInput, course.courseName);
+  setLikeUser(teacherInput, course.teacher || "");
+
   if (listWindow.$) {
     listWindow.$("#kcxx").val(course.courseName);
     listWindow.$("#skls").val(course.teacher || "");
   }
-  courseInput.dispatchEvent(new Event("input", { bubbles: true }));
-  teacherInput.dispatchEvent(new Event("input", { bubbles: true }));
-  courseInput.dispatchEvent(new Event("change", { bubbles: true }));
-  teacherInput.dispatchEvent(new Event("change", { bubbles: true }));
 
   if (queryButton) {
     dispatchRealClick(getClickableElement(queryButton));
