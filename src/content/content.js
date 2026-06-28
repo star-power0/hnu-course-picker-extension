@@ -11,6 +11,12 @@ const HNU_COURSE_TYPES = {
   all: "全部课程"
 };
 
+const HNU_COURSE_TYPE_CODES = {
+  required: "bxxksfkf",
+  elective: "xxxksfkf",
+  public: "ggksfkf"
+};
+
 const HNU_STEPS = [
   "打开教务官网",
   "等待登录完成",
@@ -335,8 +341,16 @@ function getCourseListDocument(courseType = "required") {
 
 async function waitForCourseTypeDocument(courseType, timeout = 5000) {
   const start = Date.now();
+  const targetLabel = HNU_COURSE_TYPES[courseType];
   while (Date.now() - start < timeout) {
-    if (getCourseListDocument(courseType)) return true;
+    const bottomFrame = HnuPage.getSelectBottomFrame?.();
+    const bottomDocument = bottomFrame?.contentDocument;
+    const activeTab = bottomDocument?.querySelector("li.layui-this");
+    const activeText = normalizeText(activeTab?.innerText || "");
+    const listDocument = getCourseListDocument(courseType);
+    if (activeText === targetLabel && listDocument?.querySelector(HNU_PAGE.selectors.courseSearch) && listDocument?.querySelector(HNU_PAGE.selectors.resultTable)) {
+      return true;
+    }
     await sleep(300);
   }
   return false;
@@ -344,19 +358,16 @@ async function waitForCourseTypeDocument(courseType, timeout = 5000) {
 
 async function ensureCourseTypeTab(courseType) {
   if (courseType === "all") return true;
-  const targetLabel = HNU_COURSE_TYPES[courseType];
+  const targetCode = HNU_COURSE_TYPE_CODES[courseType];
+  const bottomFrame = HnuPage.getSelectBottomFrame?.();
+  const bottomDocument = bottomFrame?.contentDocument;
+  if (!bottomDocument) return false;
 
-  const clicked = !!walkDocuments(document, rootDocument => {
-    const button = findButtonByText(rootDocument, targetLabel) || findClickableByText(rootDocument, targetLabel);
-    const clickable = getClickableElement(button);
-    if (!clickable) return null;
-    dispatchRealClick(clickable);
-    return clickable;
-  });
+  const targetTab = bottomDocument.querySelector(`li[onclick*="${targetCode}"]`);
+  if (!targetTab) return false;
 
-  if (!clicked) return false;
-  await sleep(800);
-  return !!getBottomCourseListDocument();
+  dispatchRealClick(targetTab);
+  return waitForCourseTypeDocument(courseType);
 }
 
 function getCourseTypeText(courseType = "required") {
