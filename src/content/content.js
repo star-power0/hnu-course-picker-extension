@@ -792,6 +792,15 @@ async function markCourseResult(courses, courseId, result, message) {
   return nextCourses;
 }
 
+function getResultDebugSummary(rootDocument) {
+  const rows = parseCourseRows(rootDocument);
+  return {
+    rowCount: rows.length,
+    firstCourse: rows[0]?.courseName || "无结果",
+    firstTeacher: rows[0]?.teacher || ""
+  };
+}
+
 async function queryCourse(course, rootDocument = document, timing = getSelectionTiming()) {
   const queryDocument = getBottomCourseListDocument() || (rootDocument === document ? rootDocument : rootDocument);
   const listWindow = getBottomCourseListWindow() || queryDocument.defaultView;
@@ -821,6 +830,13 @@ async function queryCourse(course, rootDocument = document, timing = getSelectio
     listWindow.$("#skls").val(course.teacher || "");
   }
 
+  const beforeSummary = getResultDebugSummary(queryDocument);
+  await HnuStorage.appendLog({
+    level: "info",
+    courseName: course.courseName,
+    message: `调试：查询前 kcxx=${courseInput.value || "空"} skls=${teacherInput.value || "空"} jqKcxx=${listWindow.$ ? listWindow.$("#kcxx").val() : "无jq"} 行数=${beforeSummary.rowCount} 首行=${beforeSummary.firstCourse} 按钮=${queryButton ? "有" : "无"} 函数=${typeof listWindow?.queryKxkcList}`
+  });
+
   if (queryButton) {
     dispatchRealClick(getClickableElement(queryButton));
   } else {
@@ -828,6 +844,12 @@ async function queryCourse(course, rootDocument = document, timing = getSelectio
   }
 
   await sleep(timing.queryWait + (timing.betweenWait >= 800 ? 500 : 200));
+  const afterSummary = getResultDebugSummary(queryDocument);
+  await HnuStorage.appendLog({
+    level: "info",
+    courseName: course.courseName,
+    message: `调试：查询后 kcxx=${courseInput.value || "空"} skls=${teacherInput.value || "空"} 行数=${afterSummary.rowCount} 首行=${afterSummary.firstCourse} 首师=${afterSummary.firstTeacher || "空"}`
+  });
   return parseCourseRows(queryDocument);
 }
 
@@ -897,6 +919,11 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
         const rows = await queryCourse(course, courseListDocument, timing);
         const matches = rows.filter(row => courseMatchesSnapshot(row, course));
         const selectable = matches.filter(isSelectable);
+        await HnuStorage.appendLog({
+          level: "info",
+          courseName: course.courseName,
+          message: `调试：解析结果 rows=${rows.length} matches=${matches.length} selectable=${selectable.length} 目标教师=${course.teacher || "空"} 目标时间=${course.timeText || "空"}`
+        });
 
         if (selectable.length === 1) {
           selectable[0].row.scrollIntoView({ block: "center" });
