@@ -10,6 +10,7 @@
   top: 120px;
   z-index: 2147483647;
   width: 390px;
+  max-height: calc(100vh - 32px);
   color: #172033;
   background: #f8fbff;
   border: 1px solid #d9e5ff;
@@ -58,6 +59,9 @@
 
 #hnu-picker-float .hnu-picker-body {
   padding: 12px;
+  max-height: calc(100vh - 84px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 #hnu-picker-float .hnu-picker-status,
@@ -135,7 +139,16 @@
   color: #b91c1c;
 }
 
-#hnu-picker-float .hnu-picker-mode-row,
+#hnu-picker-float .hnu-picker-top-actions {
+  display: flex;
+  justify-content: flex-start;
+  margin: 0 0 8px;
+}
+
+#hnu-picker-float .hnu-picker-top-actions [hidden] {
+  display: none;
+}
+
 #hnu-picker-float .hnu-picker-buttons {
   display: flex;
   flex-wrap: wrap;
@@ -153,6 +166,11 @@
   font-size: 13px;
 }
 
+#hnu-picker-float .hnu-picker-button-secondary {
+  color: #2459b8;
+  background: #dbeafe;
+}
+
 #hnu-picker-float .hnu-picker-mode-button.is-fast {
   background: #f97316;
 }
@@ -163,6 +181,9 @@
   list-style: none;
   display: grid;
   gap: 8px;
+  max-height: 196px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 #hnu-picker-float .hnu-picker-log {

@@ -21,6 +21,22 @@ h2 {
   font-size: 15px;
 }
 
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px 0 8px;
+}
+
+.section-head h2 {
+  margin: 0;
+}
+
+.section-head button[hidden] {
+  display: none;
+}
+
 button {
   margin: 4px 6px 4px 0;
   padding: 8px 12px;
@@ -55,17 +71,28 @@ button.danger:hover {
   background: #b91c1c;
 }
 
-button.mode-button {
-  min-width: 96px;
-  background: #2563eb;
+button.tiny-toggle {
+  margin: 0;
+  padding: 4px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  color: #475569;
+  background: #f8fafc;
+  font-size: 12px;
+  box-shadow: none;
 }
 
-button.mode-button.fast {
+button.tiny-toggle:hover {
+  color: #1d4ed8;
+  background: #eff6ff;
+  transform: none;
+  box-shadow: none;
+}
+
+button.tiny-toggle.is-on {
+  color: #fff;
+  border-color: #f97316;
   background: #f97316;
-}
-
-button.mode-button.fast:hover {
-  background: #ea580c;
 }
 
 #status {
@@ -134,6 +161,37 @@ button.mode-button.fast:hover {
 }
 
 .step-error .step-text {
+  color: #b91c1c;
+}
+
+.step-clickable {
+  cursor: pointer;
+}
+
+.step-clickable:hover {
+  background: rgba(219, 234, 254, 0.55);
+  border-radius: 10px;
+}
+
+.step-clickable:focus-visible {
+  outline: 2px solid #3b82ff;
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
+.step-clickable .step-text::after {
+  content: " 点击从此步开始";
+  margin-left: 6px;
+  font-size: 11px;
+  color: #64748b;
+  font-weight: 500;
+}
+
+.step-success.step-clickable .step-text::after {
+  color: #15803d;
+}
+
+.step-error.step-clickable .step-text::after {
   color: #b91c1c;
 }
 

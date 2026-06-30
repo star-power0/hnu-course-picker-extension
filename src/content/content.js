@@ -1,8 +1,15 @@
 const HNU_RUNTIME = {
   running: false,
   paused: false,
-  navigating: false
+  navigating: false,
+  pageAlert: null,
+  selectionRequest: null
 };
+
+const HNU_ALERT_BRIDGE_SOURCE = "hnu-picker-page-alert";
+const HNU_ALERT_MODE_SOURCE = "hnu-picker-set-alert-mode";
+const HNU_PAGE_CALL_SOURCE = "hnu-picker-call-page-function";
+const HNU_SELECTION_REQUEST_SOURCE = "hnu-picker-selection-request";
 
 const HNU_COURSE_TYPES = {
   required: "必修选课",
@@ -30,6 +37,132 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+function ensureAlertBridge() {
+  if (window.__hnuPickerAlertBridgeReady) return;
+  window.__hnuPickerAlertBridgeReady = true;
+
+  window.addEventListener("message", event => {
+    if (event.data?.source === HNU_ALERT_BRIDGE_SOURCE) {
+      HNU_RUNTIME.pageAlert = {
+        message: String(event.data.message || ""),
+        time: Date.now()
+      };
+      return;
+    }
+
+    if (event.data?.source === HNU_SELECTION_REQUEST_SOURCE) {
+      HNU_RUNTIME.selectionRequest = {
+        kind: String(event.data.kind || ""),
+        url: String(event.data.url || ""),
+        status: Number.isFinite(event.data.status) ? event.data.status : 0,
+        responseText: typeof event.data.responseText === "string" ? event.data.responseText : "",
+        time: Date.now()
+      };
+    }
+  });
+
+  if (document.querySelector("script[data-hnu-picker-alert-bridge='true']")) return;
+
+  const script = document.createElement("script");
+  script.dataset.hnuPickerAlertBridge = "true";
+  script.src = chrome.runtime.getURL("src/content/page-alert-bridge.js");
+  script.onload = () => script.remove();
+  (document.head || document.documentElement || document.body).appendChild(script);
+}
+
+function setAutoAlertAccept(enabled, targetWindow = window) {
+  targetWindow.postMessage({ source: HNU_ALERT_MODE_SOURCE, enabled }, "*");
+}
+
+function parseJavascriptCall(expression = "") {
+  const normalized = String(expression || "")
+    .trim()
+    .replace(/^javascript:\s*/i, "")
+    .replace(/;\s*$/, "");
+  if (!normalized) return null;
+
+  const match = normalized.match(/^([\w$]+)\((.*)\)$/);
+  if (!match) return null;
+
+  const [, functionName, argsText] = match;
+  const tokens = argsText.match(/'(?:\\'|[^'])*'|null|undefined|true|false|-?\d+(?:\.\d+)?/g) || [];
+  const args = tokens.map(token => {
+    if (token === "null") return null;
+    if (token === "undefined") return undefined;
+    if (token === "true") return true;
+    if (token === "false") return false;
+    if (/^-?\d+(?:\.\d+)?$/.test(token)) return Number(token);
+    return token.slice(1, -1).replace(/\\'/g, "'");
+  });
+
+  return { functionName, args };
+}
+
+function callPageFunction(functionName, args = [], targetWindow = window) {
+  targetWindow.postMessage({
+    source: HNU_PAGE_CALL_SOURCE,
+    functionName,
+    args
+  }, "*");
+}
+
+function getElementViewportPointInTopWindow(element) {
+  const target = getClickableElement(element);
+  const rect = target.getBoundingClientRect();
+  let x = rect.left + (rect.width / 2);
+  let y = rect.top + (rect.height / 2);
+  let currentWindow = target.ownerDocument.defaultView;
+
+  while (currentWindow && currentWindow !== currentWindow.top) {
+    const frameElement = currentWindow.frameElement;
+    if (!frameElement) break;
+    const frameRect = frameElement.getBoundingClientRect();
+    x += frameRect.left;
+    y += frameRect.top;
+    currentWindow = currentWindow.parent;
+  }
+
+  return {
+    x: Math.round(x),
+    y: Math.round(y)
+  };
+}
+
+async function requestTrustedClick(element) {
+  const target = getClickableElement(element);
+  target.scrollIntoView({ block: "center", inline: "center" });
+  await sleep(120);
+  const point = getElementViewportPointInTopWindow(target);
+  const response = await chrome.runtime.sendMessage({ type: "HNU_TRUSTED_CLICK", point });
+  if (!response?.ok) {
+    throw new Error(response?.error || "浏览器级真点击失败");
+  }
+  if (response.dialog?.opened && response.dialog?.message) {
+    HNU_RUNTIME.pageAlert = {
+      message: String(response.dialog.message || ""),
+      time: Date.now()
+    };
+  }
+  return point;
+}
+
+async function triggerSelectionAction(actionLink, targetWindow = window) {
+  const parsed = parseJavascriptCall(actionLink?.getAttribute?.("href"))
+    || parseJavascriptCall(actionLink?.getAttribute?.("onclick"));
+
+  try {
+    await requestTrustedClick(actionLink);
+    return "trusted-click";
+  } catch (_error) {
+    if (parsed) {
+      callPageFunction(parsed.functionName, parsed.args, targetWindow);
+      return `function:${parsed.functionName}`;
+    }
+    dispatchRealClick(getClickableElement(actionLink));
+    return "click";
+  }
+}
+
 function createSnapshotCourse(partial, index) {
   return {
     id: partial.id || crypto.randomUUID(),
@@ -41,6 +174,12 @@ function createSnapshotCourse(partial, index) {
     period: partial.period || "",
     timeText: partial.timeText || "",
     weeksText: partial.weeksText || "",
+    timeSlots: Array.isArray(partial.timeSlots) ? partial.timeSlots : [{
+      weekday: partial.weekday || "",
+      period: partial.period || "",
+      timeText: partial.timeText || "",
+      weeksText: partial.weeksText || ""
+    }].filter(slot => slot.weekday || slot.period || slot.timeText),
     courseType: partial.courseType || "required",
     enabled: partial.enabled !== false,
     order: Number.isFinite(partial.order) ? partial.order : index,
@@ -49,9 +188,57 @@ function createSnapshotCourse(partial, index) {
   };
 }
 
+function getSnapshotMergeKey(course) {
+  return [
+    normalizeCourseName(course.courseName),
+    normalizeText(course.teacher),
+    normalizeText(course.group),
+    course.courseType || "required"
+  ].join("|");
+}
+
+function mergeTimeSlots(slots = []) {
+  const seen = new Set();
+  return slots.filter(slot => {
+    const key = [slot.weekday || "", slot.period || "", slot.timeText || "", slot.weeksText || ""].join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function mergeSnapshotCourses(courses = []) {
+  const merged = [];
+  const map = new Map();
+
+  courses.forEach((course, index) => {
+    const normalized = createSnapshotCourse(course, index);
+    const key = getSnapshotMergeKey(normalized);
+    const existing = map.get(key);
+    if (!existing) {
+      const next = {
+        ...normalized,
+        timeSlots: mergeTimeSlots(normalized.timeSlots),
+        timeText: normalized.timeSlots.map(slot => slot.timeText).filter(Boolean).join(" / "),
+        weekday: normalized.timeSlots[0]?.weekday || normalized.weekday,
+        period: normalized.timeSlots[0]?.period || normalized.period,
+        weeksText: normalized.timeSlots.map(slot => slot.weeksText).filter(Boolean).join(" / ")
+      };
+      map.set(key, next);
+      merged.push(next);
+      return;
+    }
+
+    existing.timeSlots = mergeTimeSlots(existing.timeSlots.concat(normalized.timeSlots));
+    existing.timeText = existing.timeSlots.map(slot => slot.timeText).filter(Boolean).join(" / ");
+    existing.weeksText = existing.timeSlots.map(slot => slot.weeksText).filter(Boolean).join(" / ");
+  });
+
+  return merged;
+}
+
 function normalizeSnapshotCourses(courses = []) {
-  return courses
-    .map((course, index) => createSnapshotCourse(course, index))
+  return mergeSnapshotCourses(courses)
     .sort((a, b) => a.order - b.order)
     .map((course, index) => ({ ...course, order: index }));
 }
@@ -76,14 +263,20 @@ function getLogLabel(level) {
 
 function renderFloatLogs(logs = []) {
   return logs.length
-    ? logs.slice(0, 4).map(log => `
+    ? logs.slice(0, 6).map(log => {
+      const message = String(log.message || "");
+      const compactMessage = message.startsWith("调试：候选")
+        ? message.replace(/ 匹配=\[[^\]]+\] 可选=[YN]$/, "")
+        : message;
+      return `
       <li class="hnu-picker-log hnu-picker-log-${log.level || "info"}">
         <span class="hnu-picker-log-badge">${getLogLabel(log.level || "info")}</span>
         <div class="hnu-picker-log-main">
           <div class="hnu-picker-log-title">${log.courseName || "系统"}</div>
-          <div class="hnu-picker-log-message">${log.message || ""}</div>
+          <div class="hnu-picker-log-message">${compactMessage}</div>
         </div>
-      </li>`).join("")
+      </li>`;
+    }).join("")
     : '<li class="hnu-picker-log-empty">暂无日志</li>';
 }
 
@@ -108,37 +301,23 @@ async function setRunState(patch) {
   return nextState;
 }
 
-function getSelectionModeText(mode = "safe") {
-  return mode === "fast" ? "快速模式" : "稳妥模式";
-}
-
-async function getSelectionMode() {
-  return HnuStorage.get(HNU_STORAGE_KEYS.selectionMode, "safe");
-}
-
-async function toggleSelectionModeValue() {
-  const current = await getSelectionMode();
-  const next = current === "fast" ? "safe" : "fast";
-  await HnuStorage.set(HNU_STORAGE_KEYS.selectionMode, next);
-  return next;
-}
-
 async function updateFloatPanelStatus(text) {
   const panel = document.querySelector("#hnu-picker-float");
   const status = panel?.querySelector(".hnu-picker-status");
   if (status) status.textContent = text;
 }
 
+const { summarizeCourseResults, formatResultSummary, shouldRetryCourse, getRetryableCount } = window.HnuResultState;
+
 async function renderFloatPanelSteps() {
   const panel = document.querySelector("#hnu-picker-float");
   if (!panel) return;
 
-  const [state, snapshot, logs, runState, mode] = await Promise.all([
+  const [state, snapshot, logs, runState] = await Promise.all([
     HnuStorage.get(HNU_STORAGE_KEYS.state, { steps: {} }),
     HnuStorage.get(HNU_STORAGE_KEYS.snapshot),
     HnuStorage.get(HNU_STORAGE_KEYS.logs, []),
-    getRunState(),
-    getSelectionMode()
+    getRunState()
   ]);
 
   const list = panel.querySelector(".hnu-picker-steps");
@@ -150,18 +329,20 @@ async function renderFloatPanelSteps() {
     }).join("");
   }
 
-  const modeButton = panel.querySelector("[data-action='toggle-mode']");
-  if (modeButton) {
-    modeButton.textContent = getSelectionModeText(mode);
-    modeButton.classList.toggle("is-fast", mode === "fast");
-  }
-
   const progressInfo = panel.querySelector(".hnu-picker-progress");
   if (progressInfo) {
     const total = runState.totalCount || snapshot?.courses?.filter(course => course.enabled !== false).length || 0;
     const nextIndex = runState.nextIndex >= 0 ? runState.nextIndex + 1 : 0;
     const stateText = runState.running ? "运行中" : runState.paused ? "已暂停" : "待命";
-    progressInfo.textContent = `模式：${getSelectionModeText(mode)} / 状态：${stateText} / 进度：${Math.min(runState.completedCount || 0, total)} / ${total}${runState.paused && total ? ` / 下次从第 ${Math.min(nextIndex + 1, total)} 门继续` : ""}`;
+    const summary = summarizeCourseResults(snapshot?.courses || []);
+    progressInfo.textContent = `状态：${stateText} / 进度：${Math.min(runState.completedCount || 0, total)} / ${total}${runState.paused && total ? ` / 下次从第 ${Math.min(nextIndex + 1, total)} 门继续` : ""} / ${formatResultSummary(summary, "本轮完成")}`;
+  }
+
+  const retryButton = panel.querySelector("[data-action='retry']");
+  if (retryButton) {
+    const retryableCount = getRetryableCount(snapshot?.courses || []);
+    retryButton.hidden = retryableCount === 0;
+    retryButton.textContent = `补跑失败项（${retryableCount}）`;
   }
 
   const snapshotInfo = panel.querySelector(".hnu-picker-snapshot");
@@ -221,9 +402,11 @@ function ensureFloatPanel() {
     <div class="hnu-picker-body">
       <p class="hnu-picker-status">等待操作</p>
       <ol class="hnu-picker-steps"></ol>
-      <p class="hnu-picker-progress">模式：稳妥模式 / 状态：待命 / 进度：0 / 0</p>
-      <div class="hnu-picker-mode-row">
-        <button class="hnu-picker-button hnu-picker-mode-button" data-action="toggle-mode">稳妥模式</button>
+      <p class="hnu-picker-progress">状态：待命 / 进度：0 / 0</p>
+      <div class="hnu-picker-top-actions">
+        <button class="hnu-picker-button hnu-picker-button-secondary" data-action="retry" hidden>补跑失败项（0）</button>
+      </div>
+      <div class="hnu-picker-buttons">
         <button class="hnu-picker-button" data-action="pause">暂停</button>
         <button class="hnu-picker-button" data-action="resume">继续</button>
       </div>
@@ -249,13 +432,8 @@ function ensureFloatPanel() {
         return;
       }
       if (action === "close") {
-        await resetRuntimeState();
-        panel.remove();
+        panel.style.display = "none";
         return;
-      }
-      if (action === "toggle-mode") {
-        const mode = await toggleSelectionModeValue();
-        await updateFloatPanelStatus(`已切换为${getSelectionModeText(mode)}`);
       }
       if (action === "pause") {
         HNU_RUNTIME.paused = true;
@@ -271,7 +449,8 @@ function ensureFloatPanel() {
         await patchStep(6, "running");
         const results = await runCourseSelection(snapshot.courses, listDocument, { resume: true });
         await patchStep(6, "success");
-        await updateFloatPanelStatus(`继续完成：${results.length} 门`);
+        const summary = summarizeCourseResults((await HnuStorage.get(HNU_STORAGE_KEYS.snapshot))?.courses || []);
+        await updateFloatPanelStatus(`继续完成 / ${formatResultSummary(summary)}`);
       }
       if (action === "navigate") {
         await updateFloatPanelStatus("正在进入选课中心...");
@@ -292,7 +471,24 @@ function ensureFloatPanel() {
         if (!listDocument) throw new Error("请先打开必修选课或选修选课列表页");
         const results = await runCourseSelection(snapshot.courses, listDocument);
         await patchStep(6, "success");
-        await updateFloatPanelStatus(`执行完成：${results.length} 门`);
+        const summary = summarizeCourseResults((await HnuStorage.get(HNU_STORAGE_KEYS.snapshot))?.courses || []);
+        await updateFloatPanelStatus(`执行完成 / ${formatResultSummary(summary)}`);
+      }
+      if (action === "retry") {
+        await patchStep(6, "running");
+        const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+        if (!snapshot?.courses?.length) throw new Error("还没有保存课表快照");
+        const retryCourses = collectRetryableCourses(snapshot.courses);
+        if (!retryCourses.length) {
+          await patchStep(6, deriveFinalStepStatus(await getRunState()));
+          await updateFloatPanelStatus("当前没有可补跑的失败项。");
+          return;
+        }
+        await HnuStorage.appendLog({ level: "warn", message: `手动补跑失败项：准备重试 ${retryCourses.length} 个任务。` });
+        const results = await runCourseSelection(retryCourses, document, { retryPass: true });
+        await patchStep(6, "success");
+        const summary = summarizeCourseResults((await HnuStorage.get(HNU_STORAGE_KEYS.snapshot))?.courses || []);
+        await updateFloatPanelStatus(`补跑完成 / ${formatResultSummary(summary)}`);
       }
     } catch (error) {
       await updateFloatPanelStatus(error.message);
@@ -428,7 +624,7 @@ function findClickableByText(rootDocument, text) {
 }
 
 function findButtonByText(rootDocument, text) {
-  return Array.from(rootDocument.querySelectorAll("a, button, input[type='button'], [onclick], span, div"))
+  return Array.from(rootDocument.querySelectorAll("a, button, input[type='button'], input[type='submit'], [onclick]"))
     .find(element => normalizeText(element.innerText || element.value || element.textContent || "").includes(text));
 }
 
@@ -549,14 +745,21 @@ async function autoNavigateToSelectionCenter() {
     await patchStep(2, "success");
     await patchStep(3, "running");
 
-    await clickIfFound(document, "培养管理");
-    await clickIfFound(document, "选课管理");
-    result.centerOpened = await clickIfFound(document, "正修选课中心") || !!findDeepButtonByText("进入选课");
-    await patchStep(3, result.centerOpened ? "success" : "error");
+    const directEnterButton = findRoundEnterButton();
+    if (directEnterButton) {
+      result.centerOpened = true;
+      await patchStep(3, "success");
+      await HnuStorage.appendLog({ level: "info", message: "当前已直达“进入选课”页面，跳过培养管理/选课管理路径。" });
+    } else {
+      await clickIfFound(document, "培养管理");
+      await clickIfFound(document, "选课管理");
+      result.centerOpened = await clickIfFound(document, "正修选课中心") || !!findDeepButtonByText("进入选课");
+      await patchStep(3, result.centerOpened ? "success" : "error");
 
-    await sleep(1800);
-    if (hasEnteredSelectionRound()) {
-      return markSelectionRoundReady(result, "已进入选课页面，可以保存快照或开始正式选课。");
+      await sleep(1800);
+      if (hasEnteredSelectionRound()) {
+        return markSelectionRoundReady(result, "已进入选课页面，可以保存快照或开始正式选课。");
+      }
     }
 
     await patchStep(4, "running");
@@ -583,10 +786,17 @@ async function autoNavigateToSelectionCenter() {
   }
 }
 
+function shouldRunPendingAutoNavigateHere() {
+  if (window.top !== window) return false;
+  return location.href.includes("/framework/xsMainV.htmlx")
+    || location.href.includes(HNU_PAGE.paths.roundList)
+    || location.href.includes(HNU_PAGE.paths.selectMain);
+}
+
 async function runPendingAutoNavigate() {
   const result = await chrome.storage.local.get("hnuCoursePicker.autoNavigate");
   if (!result["hnuCoursePicker.autoNavigate"]) return;
-  if (!location.href.includes("/framework/xsMainV.htmlx")) return;
+  if (!shouldRunPendingAutoNavigateHere()) return;
 
   await chrome.storage.local.set({ "hnuCoursePicker.autoNavigate": false });
   await sleep(1200);
@@ -687,6 +897,12 @@ function parseScheduleSnapshot(rootDocument = document) {
             weekday: getWeekdayFromIndex(dayIndex),
             period,
             timeText: `${getWeekdayFromIndex(dayIndex)} ${period}`,
+            timeSlots: [{
+              weekday: getWeekdayFromIndex(dayIndex),
+              period,
+              timeText: `${getWeekdayFromIndex(dayIndex)} ${period}`,
+              weeksText: entry.weeksText || ""
+            }],
             enabled: true
           });
         });
@@ -778,10 +994,8 @@ async function saveCurrentScheduleSnapshot() {
   return snapshot;
 }
 
-function getSelectionTiming(mode = "safe") {
-  return mode === "fast"
-    ? { queryWait: 800, clickWait: 600, betweenWait: 300 }
-    : { queryWait: 1500, clickWait: 1200, betweenWait: 800 };
+function getSelectionTiming() {
+  return { queryWait: 1500, confirmWait: 1500, betweenWait: 600 };
 }
 
 async function markCourseResult(courses, courseId, result, message) {
@@ -801,13 +1015,81 @@ function getResultDebugSummary(rootDocument) {
   };
 }
 
+function dispatchEnter(input) {
+  ["keydown", "keypress", "keyup"].forEach(type => {
+    input.dispatchEvent(new KeyboardEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      key: "Enter",
+      code: "Enter",
+      keyCode: 13,
+      which: 13,
+      view: input.ownerDocument.defaultView
+    }));
+  });
+}
+
+function triggerQuerySubmit(queryDocument, listWindow, queryButton, courseInput) {
+  if (typeof listWindow?.queryKxkcList === "function") {
+    listWindow.queryKxkcList();
+    return "function";
+  }
+
+  if (queryButton) {
+    dispatchRealClick(getClickableElement(queryButton));
+    return "button";
+  }
+
+  const form = courseInput.form || courseInput.closest("form");
+  if (form) {
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    return "form";
+  }
+
+  dispatchEnter(courseInput);
+  return "enter";
+}
+
+async function appendDebugLog(entry) {
+  const enabled = await HnuStorage.get(HNU_STORAGE_KEYS.debug, false);
+  if (!enabled) return;
+  await HnuStorage.appendLog({ level: "info", ...entry });
+}
+
+async function waitForQueryRows(queryDocument, previousRowCount, courseName, maxAttempts = 12, interval = 250) {
+  let lastRowCount = -1;
+  let stableCount = 0;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    await sleep(interval);
+    const summary = getResultDebugSummary(queryDocument);
+    await appendDebugLog({
+      courseName,
+      message: `调试：等待结果稳定 第${attempt}次 rows=${summary.rowCount} 首行=${summary.firstCourse}`
+    });
+
+    if (summary.rowCount === lastRowCount) {
+      stableCount += 1;
+    } else {
+      lastRowCount = summary.rowCount;
+      stableCount = 1;
+    }
+
+    if (summary.rowCount > 0 && stableCount >= 2) return summary;
+    if (summary.rowCount === 0 && previousRowCount === 0 && stableCount >= 2) return summary;
+    if (summary.rowCount !== previousRowCount && stableCount >= 2) return summary;
+  }
+
+  return getResultDebugSummary(queryDocument);
+}
+
 async function queryCourse(course, rootDocument = document, timing = getSelectionTiming()) {
   const queryDocument = getBottomCourseListDocument() || (rootDocument === document ? rootDocument : rootDocument);
   const listWindow = getBottomCourseListWindow() || queryDocument.defaultView;
   const courseInput = queryDocument.querySelector(HNU_PAGE.selectors.courseSearch);
   const teacherInput = queryDocument.querySelector(HNU_PAGE.selectors.teacherSearch);
-  const queryButton = findButtonByText(queryDocument, "查询") || findClickableByText(queryDocument, "查询");
-  if (!courseInput || !teacherInput || (!queryButton && typeof listWindow?.queryKxkcList !== "function")) {
+  const queryButton = findButtonByText(queryDocument, "查询");
+  if (!courseInput || !teacherInput) {
     throw new Error("当前页面不是可查询的选课列表页");
   }
 
@@ -831,26 +1113,169 @@ async function queryCourse(course, rootDocument = document, timing = getSelectio
   }
 
   const beforeSummary = getResultDebugSummary(queryDocument);
-  await HnuStorage.appendLog({
-    level: "info",
+  const buttonInfo = queryButton
+    ? `${queryButton.tagName.toLowerCase()}:${normalizeText(queryButton.value || queryButton.innerText || queryButton.textContent || "无文本")}:${queryButton.getAttribute("onclick") || "无onclick"}`
+    : "无";
+  await appendDebugLog({
     courseName: course.courseName,
-    message: `调试：查询前 kcxx=${courseInput.value || "空"} skls=${teacherInput.value || "空"} jqKcxx=${listWindow.$ ? listWindow.$("#kcxx").val() : "无jq"} 行数=${beforeSummary.rowCount} 首行=${beforeSummary.firstCourse} 按钮=${queryButton ? "有" : "无"} 函数=${typeof listWindow?.queryKxkcList}`
+    message: `调试：查询前 kcxx=${courseInput.value || "空"} skls=${teacherInput.value || "空"} jqKcxx=${listWindow.$ ? listWindow.$("#kcxx").val() : "无jq"} 行数=${beforeSummary.rowCount} 首行=${beforeSummary.firstCourse} 按钮=${buttonInfo} 函数=${typeof listWindow?.queryKxkcList}`
   });
 
-  if (queryButton) {
-    dispatchRealClick(getClickableElement(queryButton));
-  } else {
-    listWindow.queryKxkcList();
-  }
+  const triggerType = triggerQuerySubmit(queryDocument, listWindow, queryButton, courseInput);
 
-  await sleep(timing.queryWait + (timing.betweenWait >= 800 ? 500 : 200));
-  const afterSummary = getResultDebugSummary(queryDocument);
-  await HnuStorage.appendLog({
-    level: "info",
+  await sleep(timing.queryWait + 500);
+  const afterSummary = await waitForQueryRows(queryDocument, beforeSummary.rowCount, course.courseName);
+  await appendDebugLog({
     courseName: course.courseName,
-    message: `调试：查询后 kcxx=${courseInput.value || "空"} skls=${teacherInput.value || "空"} 行数=${afterSummary.rowCount} 首行=${afterSummary.firstCourse} 首师=${afterSummary.firstTeacher || "空"}`
+    message: `调试：查询后 触发=${triggerType} kcxx=${courseInput.value || "空"} skls=${teacherInput.value || "空"} 行数=${afterSummary.rowCount} 首行=${afterSummary.firstCourse} 首师=${afterSummary.firstTeacher || "空"}`
   });
   return parseCourseRows(queryDocument);
+}
+
+function findConfirmedSelectedRow(rows, course) {
+  return rows.find(row => courseMatchesSnapshot(row, course) && row.actionText === "退课");
+}
+
+function collectRetryableCourses(courses = [], scope = "all") {
+  return normalizeSnapshotCourses(courses)
+    .filter(course => scope === "all" ? true : (course.courseType || "required") === scope)
+    .filter(shouldRetryCourse);
+}
+
+async function confirmCourseSelection(course, courseListDocument, timing) {
+  const rows = await queryCourse(course, courseListDocument, timing);
+  return findConfirmedSelectedRow(rows, course);
+}
+
+function consumeLatestPageAlert(maxAge = 8000) {
+  const alertInfo = HNU_RUNTIME.pageAlert;
+  HNU_RUNTIME.pageAlert = null;
+  if (!alertInfo) return null;
+  if (Date.now() - alertInfo.time > maxAge) return null;
+  return alertInfo.message;
+}
+
+function consumeLatestSelectionRequest(maxAge = 8000) {
+  const requestInfo = HNU_RUNTIME.selectionRequest;
+  HNU_RUNTIME.selectionRequest = null;
+  if (!requestInfo) return null;
+  if (Date.now() - requestInfo.time > maxAge) return null;
+  return requestInfo;
+}
+
+function isSelectionOperationUrl(url = "") {
+  return /\/xsxkkc\/.+Oper(?:\?|$)/.test(String(url || ""));
+}
+
+function parseSelectionResponseText(responseText = "") {
+  try {
+    return JSON.parse(responseText);
+  } catch (_error) {
+    return null;
+  }
+}
+
+async function refindSelectableActionLink(course, courseListDocument, timing) {
+  const rows = await queryCourse(course, courseListDocument, timing);
+  const selectable = rows.filter(row => courseMatchesSnapshot(row, course)).filter(isSelectable);
+  return selectable.length === 1 ? selectable[0].actionLink : null;
+}
+
+async function triggerSelectionOnce(course, courseType, courseListDocument) {
+  HNU_RUNTIME.pageAlert = null;
+  HNU_RUNTIME.selectionRequest = null;
+  setAutoAlertAccept(true, courseListDocument.defaultView || window);
+  const actionTrigger = await triggerSelectionAction(course.actionLink, courseListDocument.defaultView || window);
+  await HnuStorage.appendLog({ level: "info", courseName: course.courseName, message: actionTrigger === "trusted-click"
+    ? `已通过浏览器级真点击触发${getCourseTypeText(courseType)}页面原生“选课”，正在等待学校返回结果。`
+    : actionTrigger.startsWith("function:")
+      ? `浏览器级真点击失败，已回退调用${getCourseTypeText(courseType)}页面原生函数“${actionTrigger.slice("function:".length)}”，正在等待学校返回结果。`
+      : `浏览器级真点击与函数回退均不可用，已退回脚本点击${getCourseTypeText(courseType)}页面原生“选课”，正在等待学校返回结果。` });
+  return actionTrigger;
+}
+
+async function waitForSelectionSuccessSignal(course, courseListDocument, timing) {
+  const start = Date.now();
+  let lastAlert = null;
+  let retried = false;
+  let requestObserved = false;
+
+  while (Date.now() - start < 8000) {
+    const requestInfo = consumeLatestSelectionRequest();
+    if (requestInfo && isSelectionOperationUrl(requestInfo.url)) {
+      requestObserved = true;
+      if (requestInfo.kind === "response") {
+        const rev = parseSelectionResponseText(requestInfo.responseText);
+        const message = String(rev?.message || "");
+        if (rev?.success) {
+          return { ok: true, source: "ajax", message: message || "学校接口返回 success=true" };
+        }
+        if (message.includes("此课程已选") || message.includes("课程已选")) {
+          return { ok: true, source: "ajax-selected", message };
+        }
+        return { ok: false, source: "ajax", message: message || `学校接口返回失败（status=${requestInfo.status || 0}）` };
+      }
+    }
+
+    const alertMessage = consumeLatestPageAlert();
+    if (alertMessage) {
+      lastAlert = alertMessage;
+      if (alertMessage.includes("选课成功")) {
+        return { ok: true, source: "alert", message: alertMessage };
+      }
+      if (alertMessage.includes("此课程已选") || alertMessage.includes("课程已选")) {
+        return { ok: true, source: "alert-selected", message: alertMessage };
+      }
+      return { ok: false, source: "alert", message: alertMessage };
+    }
+
+    const confirmedRow = await confirmCourseSelection(course, courseListDocument, timing);
+    if (confirmedRow) {
+      return { ok: true, source: "row", message: "列表已刷新为退课" };
+    }
+
+    if (!retried && !requestObserved && Date.now() - start >= 3500) {
+      const refreshedActionLink = await refindSelectableActionLink(course, courseListDocument, timing);
+      if (!refreshedActionLink) {
+        return { ok: false, source: "no-target", message: "首枪未确认发出请求，且补发前目标行已变化或不再唯一可选" };
+      }
+      retried = true;
+      await HnuStorage.appendLog({ level: "warn", courseName: course.courseName, message: `首枪未确认发出请求，正在补发一次${getCourseTypeText(course.courseType || "required")}“选课”。` });
+      await triggerSelectionOnce({ ...course, actionLink: refreshedActionLink }, course.courseType || "required", courseListDocument);
+    }
+
+    await sleep(500);
+  }
+
+  return { ok: false, source: retried ? "timeout-retried" : requestObserved ? "timeout-requested" : "timeout", message: lastAlert || (requestObserved ? "学校请求已发出，但在等待窗口内未收到明确成功回执" : "未收到成功弹框，也未看到列表刷新为退课") };
+}
+
+function findConfirmedSelectedRow(rows, course) {
+  return rows.find(row => courseMatchesSnapshot(row, course) && row.actionText === "退课");
+}
+
+function collectRetryableCourses(courses = [], scope = "all") {
+  return normalizeSnapshotCourses(courses)
+    .filter(course => scope === "all" ? true : (course.courseType || "required") === scope)
+    .filter(shouldRetryCourse);
+}
+
+async function waitForCourseListSteady(courseType, timing) {
+  const courseListDocument = getCourseListDocument(courseType);
+  if (!courseListDocument) throw new Error(`未打开${getCourseTypeText(courseType)}列表页`);
+
+  await HnuStorage.appendLog({
+    level: "info",
+    message: `首次进入${getCourseTypeText(courseType)}，先等待页面稳定后再开始第一门查询。`
+  });
+  await sleep(timing.queryWait);
+  const beforeSummary = getResultDebugSummary(courseListDocument);
+  const stableSummary = await waitForQueryRows(courseListDocument, beforeSummary.rowCount, `${getCourseTypeText(courseType)}预热`, 6, 250);
+  await HnuStorage.appendLog({
+    level: "info",
+    message: `预热完成：${getCourseTypeText(courseType)} rows=${stableSummary.rowCount} 首行=${stableSummary.firstCourse}`
+  });
+  return courseListDocument;
 }
 
 async function runCourseSelection(courses, rootDocument = document, options = {}) {
@@ -858,8 +1283,7 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
     throw new Error("选课任务正在运行，请勿重复点击。若需要停止，请先点“暂停”。");
   }
 
-  const mode = await getSelectionMode();
-  const timing = getSelectionTiming(mode);
+  const timing = getSelectionTiming();
   const scope = options.courseType || "all";
   const enabledCourses = normalizeSnapshotCourses(courses)
     .filter(course => course.enabled !== false)
@@ -882,6 +1306,7 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
 
   let latestCourses = normalizeSnapshotCourses(courses);
   const results = [];
+  const warmedCourseTypes = new Set();
 
   try {
     for (let index = startIndex; index < enabledCourses.length; index += 1) {
@@ -913,40 +1338,103 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
       try {
         const switched = await ensureCourseTypeTab(courseType);
         if (!switched) throw new Error(`未找到${getCourseTypeText(courseType)}入口`);
-        const courseListDocument = getCourseListDocument(courseType);
+        const courseListDocument = warmedCourseTypes.has(courseType)
+          ? getCourseListDocument(courseType)
+          : await waitForCourseListSteady(courseType, timing);
         if (!courseListDocument) throw new Error(`未打开${getCourseTypeText(courseType)}列表页`);
-        await HnuStorage.appendLog({ level: "info", courseName: course.courseName, message: `开始查询（${createCourseTypeMessage(courseType)} / ${mode === "fast" ? "快速" : "稳妥"}模式）` });
+        warmedCourseTypes.add(courseType);
+        await HnuStorage.appendLog({ level: "info", courseName: course.courseName, message: `开始查询（${createCourseTypeMessage(courseType)} / 稳定模式）` });
         const rows = await queryCourse(course, courseListDocument, timing);
-        const matches = rows.filter(row => courseMatchesSnapshot(row, course));
+        const matchDetails = rows.map(row => ({
+          row,
+          explain: explainCourseMatch(row, course)
+        }));
+        const matches = matchDetails.filter(item => item.explain.matched).map(item => item.row);
         const selectable = matches.filter(isSelectable);
-        await HnuStorage.appendLog({
-          level: "info",
+        await appendDebugLog({
           courseName: course.courseName,
           message: `调试：解析结果 rows=${rows.length} matches=${matches.length} selectable=${selectable.length} 目标教师=${course.teacher || "空"} 目标时间=${course.timeText || "空"}`
         });
 
+        if (!matches.length || !selectable.length || selectable.length > 1) {
+          const detailLogs = matchDetails.slice(0, 6).map((item, detailIndex) => {
+            const { row, explain } = item;
+            return `候选${detailIndex + 1} 课名=${row.courseName || "空"} 教师=${row.teacher || "空"} 时间=${row.timeText || "空"} 操作=${row.actionText || "空"} 余量=${row.remaining || "空"} 匹配=[名:${explain.nameMatches ? "Y" : "N"},师:${explain.teacherMatches ? "Y" : "N"},组:${explain.groupMatches ? "Y" : "N"},时:${explain.timeMatches ? "Y" : "N"},周:${explain.weeksMatches ? "Y" : "N"}] 可选=${isSelectable(row) ? "Y" : "N"}`;
+          });
+          for (const detailLog of detailLogs) {
+            await appendDebugLog({
+              courseName: course.courseName,
+              message: `调试：${detailLog}`
+            });
+          }
+        }
+
         if (selectable.length === 1) {
           selectable[0].row.scrollIntoView({ block: "center" });
           selectable[0].row.classList.add("hnu-picker-highlight");
-          selectable[0].actionLink.click();
-          results.push({ courseName: course.courseName, status: "clicked", message: "已点击页面原生“选课”。若出现验证码或确认框，请手动完成；插件不会自动处理验证码。" });
-          latestCourses = await markCourseResult(latestCourses, course.id, "success", "已点击页面原生“选课”");
-          await HnuStorage.appendLog({ level: "success", courseName: course.courseName, message: `唯一匹配，已在${getCourseTypeText(courseType)}中点击页面原生“选课”` });
-          await sleep(timing.clickWait);
+          await triggerSelectionOnce({ ...course, actionLink: selectable[0].actionLink }, courseType, courseListDocument);
+          const successSignal = await waitForSelectionSuccessSignal({ ...course, actionLink: selectable[0].actionLink }, courseListDocument, timing);
+          setAutoAlertAccept(false, courseListDocument.defaultView || window);
+          if (successSignal.ok) {
+            const successMessage = successSignal.source === "ajax"
+              ? "学校接口已返回选课成功"
+              : successSignal.source === "ajax-selected"
+                ? "学校接口提示此课程已选"
+                : successSignal.source === "alert"
+                  ? "已收到选课成功弹框并确认"
+                  : successSignal.source === "alert-selected"
+                    ? "学校提示此课程已选"
+                    : "列表已刷新为退课";
+            results.push({ courseName: course.courseName, status: "success", message: successMessage });
+            latestCourses = await markCourseResult(latestCourses, course.id, "success", successMessage);
+            await HnuStorage.appendLog({ level: "success", courseName: course.courseName, message: successSignal.source === "ajax"
+              ? `学校接口已明确返回成功：${successSignal.message || "success=true"}`
+              : successSignal.source === "ajax-selected"
+                ? `学校接口提示该课程已选，按已完成处理`
+                : successSignal.source === "alert"
+                  ? `已收到${getCourseTypeText(courseType)}“选课成功”提示，并自动确认`
+                  : successSignal.source === "alert-selected"
+                    ? `学校提示该课程已选，按已完成处理`
+                    : `唯一匹配，已验证在${getCourseTypeText(courseType)}中选课成功` });
+          } else {
+            const warnMessage = successSignal.source === "ajax"
+              ? `学校接口返回失败：${successSignal.message}`
+              : successSignal.source === "no-target"
+                ? successSignal.message
+                : successSignal.source === "timeout-requested"
+                  ? "学校请求已发出，但等待窗口内未收到明确成功回执"
+                  : "已点击选课，但未收到成功信号";
+            results.push({ courseName: course.courseName, status: "unconfirmed", message: warnMessage });
+            latestCourses = await markCourseResult(latestCourses, course.id, "warn", warnMessage);
+            await HnuStorage.appendLog({ level: "warn", courseName: course.courseName, message: successSignal.source === "alert"
+              ? `学校返回提示：${successSignal.message}`
+              : successSignal.source === "ajax"
+                ? `学校接口返回失败：${successSignal.message}`
+                : successSignal.source === "no-target"
+                  ? successSignal.message
+                  : successSignal.source === "timeout-requested"
+                    ? `学校请求已发出，但等待窗口内未收到明确成功回执；本轮不再补发，以避免重复触发风控`
+                    : `已点击${getCourseTypeText(courseType)}中的“选课”，但未收到成功弹框，也未确认列表刷新，请查看学校页面是否出现验证码或失败提示` });
+          }
         } else if (selectable.length > 1) {
           results.push({ courseName: course.courseName, status: "skipped", message: "多个可选匹配项，已跳过" });
           latestCourses = await markCourseResult(latestCourses, course.id, "warn", "多个可选匹配项，已跳过");
           await HnuStorage.appendLog({ level: "warn", courseName: course.courseName, message: `多个${getCourseTypeText(courseType)}可选匹配项，已跳过` });
         } else if (matches.length > 0) {
-          results.push({ courseName: course.courseName, status: "skipped", message: "找到匹配项但不可选或已选" });
-          latestCourses = await markCourseResult(latestCourses, course.id, "warn", "匹配项不可选或已选");
-          await HnuStorage.appendLog({ level: "warn", courseName: course.courseName, message: `匹配到${getCourseTypeText(courseType)}记录，但不可选或已选` });
+          const selectedRow = matches.find(row => row.actionText === "退课");
+          const message = selectedRow
+            ? "已识别为已选课程，未执行点击"
+            : "匹配到课程，但当前不可选";
+          results.push({ courseName: course.courseName, status: "skipped", message });
+          latestCourses = await markCourseResult(latestCourses, course.id, "warn", message);
+          await HnuStorage.appendLog({ level: "warn", courseName: course.courseName, message: selectedRow ? `已识别为${getCourseTypeText(courseType)}已选课程，未执行点击` : `匹配到${getCourseTypeText(courseType)}记录，但当前不可选` });
         } else {
           results.push({ courseName: course.courseName, status: "missing", message: "未找到匹配课程" });
           latestCourses = await markCourseResult(latestCourses, course.id, "error", "未找到匹配课程");
           await HnuStorage.appendLog({ level: "error", courseName: course.courseName, message: `未在${getCourseTypeText(courseType)}中找到匹配课程` });
         }
       } catch (error) {
+        setAutoAlertAccept(false, courseListDocument?.defaultView || window);
         results.push({ courseName: course.courseName, status: "error", message: error.message });
         latestCourses = await markCourseResult(latestCourses, course.id, "error", error.message);
         await HnuStorage.appendLog({ level: "error", courseName: course.courseName, message: error.message });
@@ -990,8 +1478,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return;
     }
 
-    if (message.type === "HNU_AUTO_NAVIGATE") {
-      sendResponse({ ok: true, result: await autoNavigateToSelectionCenter() });
+    if (message.type === "HNU_SHOW_FLOAT_PANEL") {
+      ensureFloatPanel();
+      const panel = document.querySelector("#hnu-picker-float");
+      if (panel) panel.style.display = "";
+      await renderFloatPanelSteps();
+      sendResponse({ ok: true });
       return;
     }
 
@@ -1021,6 +1513,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const runState = await getRunState();
       if (!snapshot?.courses?.length) throw new Error("还没有保存课表快照");
       sendResponse({ ok: true, results: await runCourseSelection(snapshot.courses, document, { resume: true, courseType: runState.activeCourseType || "all" }) });
+      return;
+    }
+
+    if (message.type === "HNU_RETRY_FAILED_SELECTION") {
+      const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+      const courseType = message.courseType || "all";
+      if (!snapshot?.courses?.length) throw new Error("还没有保存课表快照");
+      const retryCourses = collectRetryableCourses(snapshot.courses, courseType);
+      if (!retryCourses.length) {
+        sendResponse({ ok: true, results: [], retried: 0 });
+        return;
+      }
+      await HnuStorage.appendLog({ level: "warn", message: `手动补跑失败项：准备重试 ${retryCourses.length} 个任务。` });
+      sendResponse({ ok: true, results: await runCourseSelection(retryCourses, document, { courseType, retryPass: true }), retried: retryCourses.length });
       return;
     }
 
@@ -1060,6 +1566,21 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return true;
 });
 
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== "local") return;
+  if (!document.querySelector("#hnu-picker-float")) return;
+
+  if (
+    changes[HNU_STORAGE_KEYS.state]
+    || changes[HNU_STORAGE_KEYS.snapshot]
+    || changes[HNU_STORAGE_KEYS.logs]
+    || changes[HNU_STORAGE_KEYS.runState]
+  ) {
+    renderFloatPanelSteps();
+  }
+});
+
+ensureAlertBridge();
 ensureFloatPanel();
 
 runPendingAutoNavigate().catch(error => {

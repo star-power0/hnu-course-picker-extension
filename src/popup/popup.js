@@ -9,17 +9,6 @@ const STEPS = [
   "按快照正式选课"
 ];
 
-const SELECTION_MODE_TEXT = {
-  safe: {
-    label: "稳妥模式",
-    hint: "稳妥模式默认开启，约 3.5 秒处理一门，更稳。"
-  },
-  fast: {
-    label: "快速模式",
-    hint: "快速模式约 1.7 秒处理一门，适合页面响应稳定时使用。"
-  }
-};
-
 const COURSE_TYPE_TEXT = {
   required: "必修",
   elective: "选修",
@@ -73,12 +62,19 @@ function setStatus(text) {
   document.querySelector("#status").textContent = text;
 }
 
+function isStepClickable(step) {
+  return step === 1 || step === 3 || step === 4;
+}
+
 function renderSteps(state = {}) {
   const statuses = state.steps || {};
   document.querySelector("#steps").innerHTML = STEPS.map((text, index) => {
-    const status = statuses[index + 1] || "waiting";
-    const icon = status === "success" ? "✓" : status === "error" ? "!" : index + 1;
-    return `<li class="step step-${status}"><span class="step-index">${icon}</span><span class="step-text">${text}</span></li>`;
+    const step = index + 1;
+    const status = statuses[step] || "waiting";
+    const icon = status === "success" ? "✓" : status === "error" ? "!" : step;
+    const clickable = isStepClickable(step);
+    const action = step === 1 ? "openOfficial" : step === 3 || step === 4 ? "autoNavigate" : "";
+    return `<li class="step step-${status}${clickable ? " step-clickable" : ""}" data-step="${step}" data-action="${action}" role="${clickable ? "button" : "presentation"}" tabindex="${clickable ? 0 : -1}"><span class="step-index">${icon}</span><span class="step-text">${text}</span></li>`;
   }).join("");
 }
 
@@ -119,10 +115,6 @@ function normalizeCourses(courses = []) {
     .map((course, index) => ({ ...course, order: index }));
 }
 
-function getModeLabel(mode = "safe") {
-  return mode === "fast" ? "快速模式" : "稳妥模式";
-}
-
 function getLogLabel(level) {
   return {
     info: "信息",
@@ -132,13 +124,43 @@ function getLogLabel(level) {
   }[level] || "信息";
 }
 
-function renderSelectionMode(mode = "safe") {
-  const safeMode = mode === "fast" ? "fast" : "safe";
-  const button = document.querySelector("#toggleSelectionMode");
-  const hint = document.querySelector("#selectionModeHint");
-  button.textContent = SELECTION_MODE_TEXT[safeMode].label;
-  button.classList.toggle("fast", safeMode === "fast");
-  hint.textContent = SELECTION_MODE_TEXT[safeMode].hint;
+function renderDebugToggle(enabled) {
+  const button = document.querySelector("#toggleDebug");
+  if (!button) return;
+  button.textContent = enabled ? "调试 开" : "调试 关";
+  button.setAttribute("aria-pressed", String(enabled));
+  button.classList.toggle("is-on", enabled);
+}
+
+async function loadDebugEnabled() {
+  const enabled = await HnuStorage.get(HNU_STORAGE_KEYS.debug, false);
+  renderDebugToggle(enabled);
+  return enabled;
+}
+
+async function toggleDebug() {
+  const enabled = !(await HnuStorage.get(HNU_STORAGE_KEYS.debug, false));
+  await HnuStorage.set(HNU_STORAGE_KEYS.debug, enabled);
+  renderDebugToggle(enabled);
+  setStatus(enabled ? "调试日志已开启，下一次查询会记录详细诊断。" : "调试日志已关闭，日志恢复为正常摘要。");
+}
+
+function scrollToLogs() {
+  document.querySelector("#logs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function scrollToTopSummary() {
+  document.querySelector("#status")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+const { summarizeCourseResults, formatResultSummary, getRetryableCount } = window.HnuResultState;
+
+function renderRetryAction(snapshot = null) {
+  const button = document.querySelector("#retryFailedSelection");
+  if (!button) return;
+  const count = getRetryableCount(normalizeCourses(snapshot?.courses || []));
+  button.hidden = count === 0;
+  button.textContent = `补跑失败项（${count}）`;
 }
 
 function renderRunState(runState = {}, snapshot = null) {
@@ -146,17 +168,20 @@ function renderRunState(runState = {}, snapshot = null) {
   const total = runState.totalCount || enabledCount;
   const stateText = runState.running ? "运行中" : runState.paused ? "已暂停" : "待命";
   const resumeText = runState.paused && total ? `，继续时从第 ${Math.min((runState.nextIndex || 0) + 1, total)} 门开始` : "";
-  document.querySelector("#runStateInfo").textContent = `状态：${stateText} / 进度：${Math.min(runState.completedCount || 0, total)} / ${total}${resumeText}`;
+  const summary = summarizeCourseResults(snapshot?.courses || []);
+  document.querySelector("#runStateInfo").textContent = `状态：${stateText} / 进度：${Math.min(runState.completedCount || 0, total)} / ${total}${resumeText} / ${formatResultSummary(summary)}`;
 }
 
 function renderSnapshot(snapshot) {
   const list = document.querySelector("#snapshotInfo");
   if (!snapshot?.courses?.length) {
     list.innerHTML = '<div class="snapshot-empty">暂无快照</div>';
+    renderRetryAction(null);
     return;
   }
 
   const courses = normalizeCourses(snapshot.courses);
+  renderRetryAction({ ...snapshot, courses });
   list.innerHTML = courses.map((course, index) => `
     <article class="course-card course-card-${course.lastResult || "waiting"}" data-course-id="${course.id}">
       <div class="course-card-top">
@@ -171,7 +196,7 @@ function renderSnapshot(snapshot) {
         </div>
       </div>
       <div class="course-title">${course.courseName}</div>
-      <div class="course-meta">${course.teacher || "未识别教师"} / ${course.timeText || "未识别时间"}${course.group ? ` / ${course.group}` : ""}</div>
+      <div class="course-meta">${course.teacher || "未识别教师"} / ${course.timeText || "未识别时间"}${course.group ? ` / ${course.group}` : ""}${course.timeSlots?.length > 1 ? ` / 已合并 ${course.timeSlots.length} 个时间片` : ""}</div>
       <div class="course-type-row">
         <span class="course-type-label">课类</span>
         <select class="course-type-select" data-action="change-course-type" data-course-id="${course.id}">
@@ -220,27 +245,20 @@ async function saveSnapshotCourses(courses) {
   return nextSnapshot;
 }
 
-async function loadSelectionMode() {
-  const mode = await HnuStorage.get(HNU_STORAGE_KEYS.selectionMode, "safe");
-  renderSelectionMode(mode);
-}
-
-async function toggleSelectionMode() {
-  const current = await HnuStorage.get(HNU_STORAGE_KEYS.selectionMode, "safe");
-  const next = current === "fast" ? "safe" : "fast";
-  await HnuStorage.set(HNU_STORAGE_KEYS.selectionMode, next);
-  renderSelectionMode(next);
-  setStatus(`已切换为${SELECTION_MODE_TEXT[next].label}`);
-}
-
 async function refreshSnapshot(showStatus = true) {
   const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
   const runState = await loadRunState();
   renderSnapshot(snapshot);
   renderRunState(runState, snapshot);
+  await syncSnapshotStep(snapshot);
   if (showStatus) {
-    setStatus(snapshot?.courses?.length ? `快照刷新成功：${snapshot.courses.length} 门` : "暂无已保存快照");
+    setStatus(snapshot?.courses?.length ? `已读取本地快照：${snapshot.courses.length} 门` : "暂无已保存快照");
   }
+}
+
+async function syncSnapshotStep(snapshot = null) {
+  const currentSnapshot = snapshot || await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+  await patchStep(5, currentSnapshot?.courses?.length ? "success" : "waiting");
 }
 
 async function refreshLogs(showStatus = true) {
@@ -249,6 +267,38 @@ async function refreshLogs(showStatus = true) {
   if (showStatus) {
     setStatus(logs.length ? `日志刷新成功：${logs.length} 条` : "暂无日志");
   }
+}
+
+async function reconcileEnvironmentSteps() {
+  const targetTab = await getTargetTab();
+  const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+
+  await patchStep(1, isHnuTab(targetTab) ? "success" : "waiting");
+
+  if (!isHnuTab(targetTab)) {
+    await patchStep(2, "waiting");
+    await patchStep(3, "waiting");
+    await patchStep(4, "waiting");
+    await syncSnapshotStep(snapshot);
+    return;
+  }
+
+  try {
+    const frameInfo = await sendToActiveTab({ type: "HNU_GET_FRAME_KIND" });
+    const frameKind = frameInfo?.frameKind || "unknown";
+    const inSelectionArea = ["selectMain", "schedule", "requiredCourses", "electiveCourses", "publicCourses", "selectBottom"].includes(frameKind);
+    const inRoundArea = inSelectionArea || frameKind === "roundList";
+
+    await patchStep(2, "success");
+    await patchStep(3, inSelectionArea ? "success" : "waiting");
+    await patchStep(4, inRoundArea ? "success" : "waiting");
+  } catch (_error) {
+    await patchStep(2, "waiting");
+    await patchStep(3, "waiting");
+    await patchStep(4, "waiting");
+  }
+
+  await syncSnapshotStep(snapshot);
 }
 
 async function openOfficial() {
@@ -284,11 +334,13 @@ async function saveSnapshot() {
   renderSnapshot(response.snapshot);
   renderRunState(await loadRunState(), response.snapshot);
   await refreshLogs(false);
-  await patchStep(5, "success");
+  await syncSnapshotStep(response.snapshot);
+  await patchStep(6, "waiting");
   setStatus(`已保存 ${response.snapshot.courses.length} 门课程`);
 }
 
 async function runSelection(courseType = "all") {
+  scrollToLogs();
   await patchStep(6, "running");
   const response = await sendToActiveTab({ type: "HNU_RUN_SELECTION", courseType });
   if (!response.ok) {
@@ -296,14 +348,24 @@ async function runSelection(courseType = "all") {
     throw new Error(response.error);
   }
   const runState = await loadRunState();
-  await patchStep(6, runState.paused ? "running" : "success");
+  await syncFinalStepStatus();
+  const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+  const summary = summarizeCourseResults(snapshot?.courses || []);
+  const label = courseType === "all" ? "全部" : COURSE_TYPE_TEXT[courseType];
+  await HnuStorage.appendLog({
+    level: "info",
+    message: `${label}任务完成：${response.results.length} 个 / ${formatResultSummary(summary)}`
+  });
   await refreshSnapshot(false);
   await refreshLogs(false);
-  const label = courseType === "all" ? "全部" : COURSE_TYPE_TEXT[courseType];
-  setStatus(runState.paused ? `已暂停，本轮先处理了 ${response.results.length} 门${label}课程` : `${label}课程执行完成：${response.results.length} 门`);
+  setStatus(runState.paused
+    ? `已暂停，本轮先处理了 ${response.results.length} 个${label}任务`
+    : `${label}任务完成：${response.results.length} 个 / ${formatResultSummary(summary)}`);
+  scrollToTopSummary();
 }
 
 async function resumeSelection() {
+  scrollToLogs();
   await patchStep(6, "running");
   const response = await sendToActiveTab({ type: "HNU_RESUME_SELECTION" });
   if (!response.ok) {
@@ -311,10 +373,53 @@ async function resumeSelection() {
     throw new Error(response.error);
   }
   const runState = await loadRunState();
-  await patchStep(6, runState.paused ? "running" : "success");
+  await syncFinalStepStatus();
+  const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+  const summary = summarizeCourseResults(snapshot?.courses || []);
+  await HnuStorage.appendLog({
+    level: "info",
+    message: `继续任务结束：${response.results.length} 个 / ${formatResultSummary(summary)}`
+  });
   await refreshSnapshot(false);
   await refreshLogs(false);
-  setStatus(runState.paused ? `已再次暂停，本轮先处理了 ${response.results.length} 门` : `继续完成：${response.results.length} 门`);
+  setStatus(runState.paused ? `已再次暂停，本轮先处理了 ${response.results.length} 个` : `继续完成：${response.results.length} 个 / ${formatResultSummary(summary)}`);
+  scrollToTopSummary();
+}
+
+async function retryFailedSelection(courseType = "all") {
+  scrollToLogs();
+  await patchStep(6, "running");
+  const response = await sendToActiveTab({ type: "HNU_RETRY_FAILED_SELECTION", courseType });
+  if (!response.ok) {
+    await patchStep(6, "error");
+    throw new Error(response.error);
+  }
+  const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+  const summary = summarizeCourseResults(snapshot?.courses || []);
+  await HnuStorage.appendLog({
+    level: "info",
+    message: response.retried
+      ? `补跑失败项完成：${response.retried} 个 / ${formatResultSummary(summary)}`
+      : "当前没有可补跑的失败项"
+  });
+  await refreshSnapshot(false);
+  await refreshLogs(false);
+  await patchStep(6, "success");
+  setStatus(response.retried
+    ? `补跑失败项完成：${response.retried} 个 / ${formatResultSummary(summary)}`
+    : "当前没有可补跑的失败项");
+  scrollToTopSummary();
+}
+
+function deriveFinalStepStatus(runState = {}) {
+  if (runState.running || runState.paused) return "running";
+  if (["run", "resume", "processing", "completed"].includes(runState.lastAction)) return "success";
+  return "waiting";
+}
+
+async function syncFinalStepStatus() {
+  const runState = await loadRunState();
+  await patchStep(6, deriveFinalStepStatus(runState));
 }
 
 async function pauseSelection() {
@@ -324,11 +429,45 @@ async function pauseSelection() {
   setStatus("已暂停，继续时将从下一门开始");
 }
 
+async function startStepAction(stepItem) {
+  const action = stepItem?.dataset?.action;
+  if (action === "openOfficial") {
+    await openOfficial();
+    return;
+  }
+
+  if (action === "autoNavigate") {
+    await autoNavigate();
+  }
+}
+
+async function handleStepInteraction(event) {
+  const stepItem = event.target.closest(".step.step-clickable");
+  if (!stepItem) return;
+
+  try {
+    setStatus("处理中...");
+    await startStepAction(stepItem);
+  } catch (error) {
+    setStatus(error.message);
+  }
+}
+
 async function stopSelection() {
-  const response = await sendToActiveTab({ type: "HNU_RESET_RUN_STATE" });
+  await sendToActiveTab({ type: "HNU_PAUSE" });
+  await sendToActiveTab({ type: "HNU_RESET_RUN_STATE" });
+  await patchStep(6, "waiting");
+  const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+  renderRunState(await loadRunState(), snapshot);
+  await refreshSnapshot(false);
+  await refreshLogs(false);
+  setStatus("已停止并重置运行进度，可重新开始正式选课。快照和日志已保留。");
+}
+
+async function showFloatPanel() {
+  const response = await sendToActiveTab({ type: "HNU_SHOW_FLOAT_PANEL" });
   if (!response.ok) throw new Error(response.error);
-  renderRunState(await loadRunState(), await HnuStorage.get(HNU_STORAGE_KEYS.snapshot));
-  setStatus("已停止并重置本轮进度");
+  setStatus("已重新显示页面悬浮窗，快照、日志和进度未清空。");
 }
 
 async function resetTask() {
@@ -336,13 +475,11 @@ async function resetTask() {
     HnuStorage.remove(HNU_STORAGE_KEYS.state),
     HnuStorage.remove(HNU_STORAGE_KEYS.snapshot),
     HnuStorage.remove(HNU_STORAGE_KEYS.logs),
-    HnuStorage.remove(HNU_STORAGE_KEYS.selectionMode),
     HnuStorage.remove(HNU_STORAGE_KEYS.runState),
     chrome.storage.local.remove("hnuCoursePicker.autoNavigate")
   ]);
   renderSteps({ steps: {} });
   renderSnapshot(null);
-  renderSelectionMode("safe");
   renderLogs([]);
   renderRunState({}, null);
   setStatus("已重置本次任务");
@@ -399,6 +536,16 @@ function bind(id, handler) {
     } catch (error) {
       setStatus(error.message);
     }
+  });
+}
+
+function bindStepInteractions() {
+  const steps = document.querySelector("#steps");
+  steps.addEventListener("click", handleStepInteraction);
+  steps.addEventListener("keydown", async event => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    await handleStepInteraction(event);
   });
 }
 
@@ -540,40 +687,45 @@ chrome.storage.onChanged.addListener(async (changes, areaName) => {
     const snapshot = changes[HNU_STORAGE_KEYS.snapshot].newValue || null;
     renderSnapshot(snapshot);
     renderRunState(await loadRunState(), snapshot);
+    await syncSnapshotStep(snapshot);
   }
 
   if (changes[HNU_STORAGE_KEYS.logs]) {
     renderLogs(changes[HNU_STORAGE_KEYS.logs].newValue || []);
   }
 
-  if (changes[HNU_STORAGE_KEYS.selectionMode]) {
-    renderSelectionMode(changes[HNU_STORAGE_KEYS.selectionMode].newValue || "safe");
+  if (changes[HNU_STORAGE_KEYS.debug]) {
+    renderDebugToggle(Boolean(changes[HNU_STORAGE_KEYS.debug].newValue));
   }
 
   if (changes[HNU_STORAGE_KEYS.runState]) {
-    renderRunState(changes[HNU_STORAGE_KEYS.runState].newValue || {}, await HnuStorage.get(HNU_STORAGE_KEYS.snapshot));
+    const nextRunState = changes[HNU_STORAGE_KEYS.runState].newValue || {};
+    renderRunState(nextRunState, await HnuStorage.get(HNU_STORAGE_KEYS.snapshot));
+    await patchStep(6, deriveFinalStepStatus(nextRunState));
   }
 });
 
 bind("#openOfficial", openOfficial);
-bind("#autoNavigate", autoNavigate);
-bind("#toggleSelectionMode", toggleSelectionMode);
 bind("#saveSnapshot", saveSnapshot);
-bind("#refreshSnapshot", refreshSnapshot);
 bind("#runRequiredSelection", () => runSelection("required"));
 bind("#runElectiveSelection", () => runSelection("elective"));
 bind("#runPublicSelection", () => runSelection("public"));
 bind("#runAllSelection", () => runSelection("all"));
+bind("#retryFailedSelection", () => retryFailedSelection("all"));
 bind("#pauseSelection", pauseSelection);
 bind("#resumeSelection", resumeSelection);
 bind("#stopSelection", stopSelection);
+bind("#showFloatPanel", showFloatPanel);
 bind("#refreshLogs", refreshLogs);
+bind("#toggleDebug", toggleDebug);
 bind("#resetTask", resetTask);
 bindSnapshotInteractions();
+bindStepInteractions();
 
 loadState().then(renderSteps);
-loadSelectionMode();
 refreshSnapshot(false);
 refreshLogs(false);
+loadDebugEnabled();
 loadRunState().then(state => renderRunState(state, null));
-setStatus("侧边栏会保持打开。执行保存快照或开始选课前，请先切换到教务系统标签页。");
+reconcileEnvironmentSteps();
+setStatus("快照、日志和运行进度会保留在浏览器本地。若已保存快照，进入选课页面后可直接开始正式选课；关闭侧边栏或悬浮窗不会清空，只有手动“重置本次任务”才会清除。");
