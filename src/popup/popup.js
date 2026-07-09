@@ -1,3 +1,13 @@
+function reportPopupBootError(error) {
+  const status = document.querySelector("#status");
+  if (status) status.textContent = `侧边栏脚本错误：${error?.message || error}`;
+}
+
+window.addEventListener("error", event => reportPopupBootError(event.error || event.message));
+window.addEventListener("unhandledrejection", event => reportPopupBootError(event.reason));
+
+document.querySelector("#status").textContent = "侧边栏脚本已加载，正在初始化...";
+
 const HNU_OFFICIAL_PREFIX = "https://jxgl.hainanu.edu.cn/jsxsd/";
 
 const STEPS = [
@@ -60,6 +70,26 @@ async function sendToActiveTab(message) {
 
 function setStatus(text) {
   document.querySelector("#status").textContent = text;
+}
+
+function createElement(tagName, options = {}, children = []) {
+  const element = document.createElement(tagName);
+  if (options.className) element.className = options.className;
+  if (options.text !== undefined) element.textContent = options.text;
+  Object.entries(options.attrs || {}).forEach(([name, value]) => {
+    if (value === false || value === null || value === undefined) return;
+    if (value === true) {
+      element.setAttribute(name, "");
+      return;
+    }
+    element.setAttribute(name, String(value));
+  });
+  children.forEach(child => element.appendChild(child));
+  return element;
+}
+
+function replaceChildren(parent, children) {
+  parent.replaceChildren(...children);
 }
 
 function isStepClickable(step) {
@@ -153,12 +183,16 @@ function scrollToTopSummary() {
   document.querySelector("#status")?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-const { summarizeCourseResults, formatResultSummary, getRetryableCount } = window.HnuResultState;
+const resultStateHelpers = window.HnuResultState || {
+  summarizeCourseResults: () => ({ waiting: 0, success: 0, warn: 0, error: 0 }),
+  formatResultSummary: summary => `结果：成功 ${summary.success || 0} / 警告 ${summary.warn || 0} / 失败 ${summary.error || 0}`,
+  getRetryableCount: () => 0
+};
 
 function renderRetryAction(snapshot = null) {
   const button = document.querySelector("#retryFailedSelection");
   if (!button) return;
-  const count = getRetryableCount(normalizeCourses(snapshot?.courses || []));
+  const count = resultStateHelpers.getRetryableCount(normalizeCourses(snapshot?.courses || []));
   button.hidden = count === 0;
   button.textContent = `补跑失败项（${count}）`;
 }
@@ -168,64 +202,116 @@ function renderRunState(runState = {}, snapshot = null) {
   const total = runState.totalCount || enabledCount;
   const stateText = runState.running ? "运行中" : runState.paused ? "已暂停" : "待命";
   const resumeText = runState.paused && total ? `，继续时从第 ${Math.min((runState.nextIndex || 0) + 1, total)} 门开始` : "";
-  const summary = summarizeCourseResults(snapshot?.courses || []);
-  document.querySelector("#runStateInfo").textContent = `状态：${stateText} / 进度：${Math.min(runState.completedCount || 0, total)} / ${total}${resumeText} / ${formatResultSummary(summary)}`;
+  const summary = resultStateHelpers.summarizeCourseResults(snapshot?.courses || []);
+  document.querySelector("#runStateInfo").textContent = `状态：${stateText} / 进度：${Math.min(runState.completedCount || 0, total)} / ${total}${resumeText} / ${resultStateHelpers.formatResultSummary(summary)}`;
+}
+
+function createCourseCard(course, index, courses) {
+  const checkbox = createElement("input", {
+    attrs: {
+      type: "checkbox",
+      "data-action": "toggle-course",
+      "data-course-id": course.id,
+      checked: course.enabled !== false
+    }
+  });
+  const typeSelect = createElement("select", {
+    className: "course-type-select",
+    attrs: {
+      "data-action": "change-course-type",
+      "data-course-id": course.id
+    }
+  }, [
+    createElement("option", { text: "必修", attrs: { value: "required", selected: course.courseType === "required" } }),
+    createElement("option", { text: "选修", attrs: { value: "elective", selected: course.courseType === "elective" } }),
+    createElement("option", { text: "公选", attrs: { value: "public", selected: course.courseType === "public" } })
+  ]);
+  const metaText = `${course.teacher || "未识别教师"} / ${course.timeText || "未识别时间"}${course.group ? ` / ${course.group}` : ""}${course.timeSlots?.length > 1 ? ` / 已合并 ${course.timeSlots.length} 个时间片` : ""}`;
+
+  return createElement("article", {
+    className: `course-card course-card-${course.lastResult || "waiting"}`,
+    attrs: { "data-course-id": course.id }
+  }, [
+    createElement("div", { className: "course-card-top" }, [
+      createElement("label", { className: "course-toggle" }, [
+        checkbox,
+        createElement("span", { text: String(index + 1) })
+      ]),
+      createElement("div", { className: "course-actions" }, [
+        createElement("button", { className: "order-button", text: "↑", attrs: { "data-action": "move-up", "data-course-id": course.id, disabled: index === 0, title: "上移" } }),
+        createElement("button", { className: "order-button", text: "↓", attrs: { "data-action": "move-down", "data-course-id": course.id, disabled: index === courses.length - 1, title: "下移" } }),
+        createElement("button", { className: "drag-handle", text: "⋮⋮", attrs: { draggable: "true", "data-action": "drag-handle", "data-course-id": course.id, title: "拖动排序" } })
+      ])
+    ]),
+    createElement("div", { className: "course-title", text: course.courseName }),
+    createElement("div", { className: "course-meta", text: metaText }),
+    createElement("div", { className: "course-type-row" }, [
+      createElement("span", { className: "course-type-label", text: "课类" }),
+      typeSelect
+    ]),
+    createElement("div", { className: "course-footer" }, [
+      createElement("span", { className: `course-status course-status-${course.lastResult || "waiting"}`, text: course.enabled !== false ? "参与选课" : "已跳过" }),
+      createElement("span", { className: "course-type-chip", text: COURSE_TYPE_TEXT[course.courseType || "required"] || "必修" }),
+      createElement("span", { className: "course-message", text: course.lastMessage || "未开始" })
+    ])
+  ]);
 }
 
 function renderSnapshot(snapshot) {
   const list = document.querySelector("#snapshotInfo");
   if (!snapshot?.courses?.length) {
-    list.innerHTML = '<div class="snapshot-empty">暂无快照</div>';
+    replaceChildren(list, [createElement("div", { className: "snapshot-empty", text: "暂无快照" })]);
     renderRetryAction(null);
     return;
   }
 
   const courses = normalizeCourses(snapshot.courses);
   renderRetryAction({ ...snapshot, courses });
-  list.innerHTML = courses.map((course, index) => `
-    <article class="course-card course-card-${course.lastResult || "waiting"}" data-course-id="${course.id}">
-      <div class="course-card-top">
-        <label class="course-toggle">
-          <input type="checkbox" data-action="toggle-course" data-course-id="${course.id}" ${course.enabled !== false ? "checked" : ""}>
-          <span>${index + 1}</span>
-        </label>
-        <div class="course-actions">
-          <button class="order-button" data-action="move-up" data-course-id="${course.id}" ${index === 0 ? "disabled" : ""} title="上移">↑</button>
-          <button class="order-button" data-action="move-down" data-course-id="${course.id}" ${index === courses.length - 1 ? "disabled" : ""} title="下移">↓</button>
-          <button class="drag-handle" draggable="true" data-action="drag-handle" data-course-id="${course.id}" title="拖动排序">⋮⋮</button>
-        </div>
-      </div>
-      <div class="course-title">${course.courseName}</div>
-      <div class="course-meta">${course.teacher || "未识别教师"} / ${course.timeText || "未识别时间"}${course.group ? ` / ${course.group}` : ""}${course.timeSlots?.length > 1 ? ` / 已合并 ${course.timeSlots.length} 个时间片` : ""}</div>
-      <div class="course-type-row">
-        <span class="course-type-label">课类</span>
-        <select class="course-type-select" data-action="change-course-type" data-course-id="${course.id}">
-          <option value="required" ${course.courseType === "required" ? "selected" : ""}>必修</option>
-          <option value="elective" ${course.courseType === "elective" ? "selected" : ""}>选修</option>
-          <option value="public" ${course.courseType === "public" ? "selected" : ""}>公选</option>
-        </select>
-      </div>
-      <div class="course-footer">
-        <span class="course-status course-status-${course.lastResult || "waiting"}">${course.enabled !== false ? "参与选课" : "已跳过"}</span>
-        <span class="course-type-chip">${COURSE_TYPE_TEXT[course.courseType || "required"] || "必修"}</span>
-        <span class="course-message">${course.lastMessage || "未开始"}</span>
-      </div>
-    </article>`).join("");
+  replaceChildren(list, courses.map((course, index) => createCourseCard(course, index, courses)));
 }
 
 function renderLogs(logs = []) {
   const container = document.querySelector("#logs");
-  container.innerHTML = logs.length
-    ? logs.map(log => `
-      <article class="log-item log-item-${log.level || "info"}">
-        <div class="log-head">
-          <span class="log-badge">${getLogLabel(log.level || "info")}</span>
-          <span class="log-time">${log.time || ""}</span>
-        </div>
-        <div class="log-course">${log.courseName || "系统"}</div>
-        <div class="log-message">${log.message || ""}</div>
-      </article>`).join("")
-    : '<div class="log-empty">暂无日志</div>';
+  replaceChildren(container, logs.length
+    ? logs.map(log => createElement("article", { className: `log-item log-item-${log.level || "info"}` }, [
+      createElement("div", { className: "log-head" }, [
+        createElement("span", { className: "log-badge", text: getLogLabel(log.level || "info") }),
+        createElement("span", { className: "log-time", text: log.time || "" })
+      ]),
+      createElement("div", { className: "log-course", text: log.courseName || "系统" }),
+      createElement("div", { className: "log-message", text: log.message || "" })
+    ]))
+    : [createElement("div", { className: "log-empty", text: "暂无日志" })]);
+}
+
+function formatDiagnosticValue(value) {
+  if (typeof value === "boolean") return value ? "已识别" : "未识别";
+  return value || "未知";
+}
+
+function renderDiagnostics(diagnostics = {}) {
+  const container = document.querySelector("#diagnosticsInfo");
+  const items = [
+    ["当前 frame", diagnostics.frameKind],
+    ["选课轮次区域", diagnostics.hasSelectionRound],
+    ["进入选课按钮", diagnostics.hasRoundEnterButton],
+    ["课表文档", diagnostics.hasScheduleDocument],
+    ["课表表格", diagnostics.hasScheduleTable],
+    ["底部选课 frame", diagnostics.hasSelectBottomFrame],
+    ["课程列表文档", diagnostics.hasBottomCourseListDocument],
+    ["课程搜索框", diagnostics.hasCourseSearch],
+    ["教师搜索框", diagnostics.hasTeacherSearch],
+    ["结果表格", diagnostics.hasResultTable],
+    ["必修列表", diagnostics.hasRequiredList],
+    ["选修列表", diagnostics.hasElectiveList],
+    ["公选列表", diagnostics.hasPublicList]
+  ];
+
+  container.hidden = false;
+  replaceChildren(container, items.map(([label, value]) => createElement("div", { className: "diagnostic-row" }, [
+    createElement("span", { className: "diagnostic-label", text: label }),
+    createElement("span", { className: value === false ? "diagnostic-value diagnostic-missing" : "diagnostic-value", text: formatDiagnosticValue(value) })
+  ])));
 }
 
 async function saveSnapshotCourses(courses) {
@@ -350,17 +436,17 @@ async function runSelection(courseType = "all") {
   const runState = await loadRunState();
   await syncFinalStepStatus();
   const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
-  const summary = summarizeCourseResults(snapshot?.courses || []);
+  const summary = resultStateHelpers.summarizeCourseResults(snapshot?.courses || []);
   const label = courseType === "all" ? "全部" : COURSE_TYPE_TEXT[courseType];
   await HnuStorage.appendLog({
     level: "info",
-    message: `${label}任务完成：${response.results.length} 个 / ${formatResultSummary(summary)}`
+    message: `${label}任务完成：${response.results.length} 个 / ${resultStateHelpers.formatResultSummary(summary)}`
   });
   await refreshSnapshot(false);
   await refreshLogs(false);
   setStatus(runState.paused
     ? `已暂停，本轮先处理了 ${response.results.length} 个${label}任务`
-    : `${label}任务完成：${response.results.length} 个 / ${formatResultSummary(summary)}`);
+    : `${label}任务完成：${response.results.length} 个 / ${resultStateHelpers.formatResultSummary(summary)}`);
   scrollToTopSummary();
 }
 
@@ -375,14 +461,14 @@ async function resumeSelection() {
   const runState = await loadRunState();
   await syncFinalStepStatus();
   const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
-  const summary = summarizeCourseResults(snapshot?.courses || []);
+  const summary = resultStateHelpers.summarizeCourseResults(snapshot?.courses || []);
   await HnuStorage.appendLog({
     level: "info",
-    message: `继续任务结束：${response.results.length} 个 / ${formatResultSummary(summary)}`
+    message: `继续任务结束：${response.results.length} 个 / ${resultStateHelpers.formatResultSummary(summary)}`
   });
   await refreshSnapshot(false);
   await refreshLogs(false);
-  setStatus(runState.paused ? `已再次暂停，本轮先处理了 ${response.results.length} 个` : `继续完成：${response.results.length} 个 / ${formatResultSummary(summary)}`);
+  setStatus(runState.paused ? `已再次暂停，本轮先处理了 ${response.results.length} 个` : `继续完成：${response.results.length} 个 / ${resultStateHelpers.formatResultSummary(summary)}`);
   scrollToTopSummary();
 }
 
@@ -395,18 +481,18 @@ async function retryFailedSelection(courseType = "all") {
     throw new Error(response.error);
   }
   const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
-  const summary = summarizeCourseResults(snapshot?.courses || []);
+  const summary = resultStateHelpers.summarizeCourseResults(snapshot?.courses || []);
   await HnuStorage.appendLog({
     level: "info",
     message: response.retried
-      ? `补跑失败项完成：${response.retried} 个 / ${formatResultSummary(summary)}`
+      ? `补跑失败项完成：${response.retried} 个 / ${resultStateHelpers.formatResultSummary(summary)}`
       : "当前没有可补跑的失败项"
   });
   await refreshSnapshot(false);
   await refreshLogs(false);
   await patchStep(6, "success");
   setStatus(response.retried
-    ? `补跑失败项完成：${response.retried} 个 / ${formatResultSummary(summary)}`
+    ? `补跑失败项完成：${response.retried} 个 / ${resultStateHelpers.formatResultSummary(summary)}`
     : "当前没有可补跑的失败项");
   scrollToTopSummary();
 }
@@ -468,6 +554,13 @@ async function showFloatPanel() {
   const response = await sendToActiveTab({ type: "HNU_SHOW_FLOAT_PANEL" });
   if (!response.ok) throw new Error(response.error);
   setStatus("已重新显示页面悬浮窗，快照、日志和进度未清空。");
+}
+
+async function diagnosePage() {
+  const response = await sendToActiveTab({ type: "HNU_GET_ENVIRONMENT_DIAGNOSTICS" });
+  if (!response.ok) throw new Error(response.error);
+  renderDiagnostics(response.diagnostics || {});
+  setStatus("页面检测完成，仅检查当前页面结构，不会执行点击或查询。");
 }
 
 async function resetTask() {
@@ -706,6 +799,7 @@ chrome.storage.onChanged.addListener(async (changes, areaName) => {
 });
 
 bind("#openOfficial", openOfficial);
+bind("#diagnosePage", diagnosePage);
 bind("#saveSnapshot", saveSnapshot);
 bind("#runRequiredSelection", () => runSelection("required"));
 bind("#runElectiveSelection", () => runSelection("elective"));
@@ -722,10 +816,24 @@ bind("#resetTask", resetTask);
 bindSnapshotInteractions();
 bindStepInteractions();
 
-loadState().then(renderSteps);
-refreshSnapshot(false);
-refreshLogs(false);
-loadDebugEnabled();
-loadRunState().then(state => renderRunState(state, null));
-reconcileEnvironmentSteps();
-setStatus("快照、日志和运行进度会保留在浏览器本地。若已保存快照，进入选课页面后可直接开始正式选课；关闭侧边栏或悬浮窗不会清空，只有手动“重置本次任务”才会清除。");
+async function initializePopup() {
+  renderSteps({ steps: {} });
+  renderSnapshot(null);
+  renderLogs([]);
+  renderRunState({}, null);
+  setStatus("正在读取本地状态...");
+
+  try {
+    renderSteps(await loadState());
+    await refreshSnapshot(false);
+    await refreshLogs(false);
+    await loadDebugEnabled();
+    renderRunState(await loadRunState(), await HnuStorage.get(HNU_STORAGE_KEYS.snapshot));
+    await reconcileEnvironmentSteps();
+    setStatus("快照、日志和运行进度会保留在浏览器本地。若已保存快照，进入选课页面后可直接开始正式选课；关闭侧边栏或悬浮窗不会清空，只有手动“重置本次任务”才会清除。");
+  } catch (error) {
+    setStatus(`侧边栏初始化失败：${error.message}`);
+  }
+}
+
+initializePopup();

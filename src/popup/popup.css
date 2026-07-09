@@ -218,9 +218,41 @@ button.tiny-toggle.is-on {
 }
 
 .snapshot-list,
-.logs-list {
+.logs-list,
+.diagnostics-list {
   display: grid;
   gap: 10px;
+}
+
+.diagnostics-list[hidden] {
+  display: none;
+}
+
+.diagnostic-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px dashed #e3e8f3;
+}
+
+.diagnostic-row:last-child {
+  border-bottom: 0;
+}
+
+.diagnostic-label {
+  color: #475569;
+}
+
+.diagnostic-value {
+  color: #15803d;
+  font-weight: 700;
+  text-align: right;
+}
+
+.diagnostic-missing {
+  color: #b91c1c;
 }
 
 .snapshot-empty,

@@ -307,7 +307,12 @@ async function updateFloatPanelStatus(text) {
   if (status) status.textContent = text;
 }
 
-const { summarizeCourseResults, formatResultSummary, shouldRetryCourse, getRetryableCount } = window.HnuResultState;
+const contentResultStateHelpers = window.HnuResultState || {
+  summarizeCourseResults: () => ({ waiting: 0, success: 0, warn: 0, error: 0 }),
+  formatResultSummary: summary => `结果：成功 ${summary.success || 0} / 警告 ${summary.warn || 0} / 失败 ${summary.error || 0}`,
+  shouldRetryCourse: () => false,
+  getRetryableCount: () => 0
+};
 
 async function renderFloatPanelSteps() {
   const panel = document.querySelector("#hnu-picker-float");
@@ -334,13 +339,13 @@ async function renderFloatPanelSteps() {
     const total = runState.totalCount || snapshot?.courses?.filter(course => course.enabled !== false).length || 0;
     const nextIndex = runState.nextIndex >= 0 ? runState.nextIndex + 1 : 0;
     const stateText = runState.running ? "运行中" : runState.paused ? "已暂停" : "待命";
-    const summary = summarizeCourseResults(snapshot?.courses || []);
-    progressInfo.textContent = `状态：${stateText} / 进度：${Math.min(runState.completedCount || 0, total)} / ${total}${runState.paused && total ? ` / 下次从第 ${Math.min(nextIndex + 1, total)} 门继续` : ""} / ${formatResultSummary(summary, "本轮完成")}`;
+    const summary = contentResultStateHelpers.summarizeCourseResults(snapshot?.courses || []);
+    progressInfo.textContent = `状态：${stateText} / 进度：${Math.min(runState.completedCount || 0, total)} / ${total}${runState.paused && total ? ` / 下次从第 ${Math.min(nextIndex + 1, total)} 门继续` : ""} / ${contentResultStateHelpers.formatResultSummary(summary, "本轮完成")}`;
   }
 
   const retryButton = panel.querySelector("[data-action='retry']");
   if (retryButton) {
-    const retryableCount = getRetryableCount(snapshot?.courses || []);
+    const retryableCount = contentResultStateHelpers.getRetryableCount(snapshot?.courses || []);
     retryButton.hidden = retryableCount === 0;
     retryButton.textContent = `补跑失败项（${retryableCount}）`;
   }
@@ -449,8 +454,8 @@ function ensureFloatPanel() {
         await patchStep(6, "running");
         const results = await runCourseSelection(snapshot.courses, listDocument, { resume: true });
         await patchStep(6, "success");
-        const summary = summarizeCourseResults((await HnuStorage.get(HNU_STORAGE_KEYS.snapshot))?.courses || []);
-        await updateFloatPanelStatus(`继续完成 / ${formatResultSummary(summary)}`);
+        const summary = contentResultStateHelpers.summarizeCourseResults((await HnuStorage.get(HNU_STORAGE_KEYS.snapshot))?.courses || []);
+        await updateFloatPanelStatus(`继续完成 / ${contentResultStateHelpers.formatResultSummary(summary)}`);
       }
       if (action === "navigate") {
         await updateFloatPanelStatus("正在进入选课中心...");
@@ -471,8 +476,8 @@ function ensureFloatPanel() {
         if (!listDocument) throw new Error("请先打开必修选课或选修选课列表页");
         const results = await runCourseSelection(snapshot.courses, listDocument);
         await patchStep(6, "success");
-        const summary = summarizeCourseResults((await HnuStorage.get(HNU_STORAGE_KEYS.snapshot))?.courses || []);
-        await updateFloatPanelStatus(`执行完成 / ${formatResultSummary(summary)}`);
+        const summary = contentResultStateHelpers.summarizeCourseResults((await HnuStorage.get(HNU_STORAGE_KEYS.snapshot))?.courses || []);
+        await updateFloatPanelStatus(`执行完成 / ${contentResultStateHelpers.formatResultSummary(summary)}`);
       }
       if (action === "retry") {
         await patchStep(6, "running");
@@ -487,8 +492,8 @@ function ensureFloatPanel() {
         await HnuStorage.appendLog({ level: "warn", message: `手动补跑失败项：准备重试 ${retryCourses.length} 个任务。` });
         const results = await runCourseSelection(retryCourses, document, { retryPass: true });
         await patchStep(6, "success");
-        const summary = summarizeCourseResults((await HnuStorage.get(HNU_STORAGE_KEYS.snapshot))?.courses || []);
-        await updateFloatPanelStatus(`补跑完成 / ${formatResultSummary(summary)}`);
+        const summary = contentResultStateHelpers.summarizeCourseResults((await HnuStorage.get(HNU_STORAGE_KEYS.snapshot))?.courses || []);
+        await updateFloatPanelStatus(`补跑完成 / ${contentResultStateHelpers.formatResultSummary(summary)}`);
       }
     } catch (error) {
       await updateFloatPanelStatus(error.message);
@@ -533,6 +538,31 @@ function getCourseListDocument(courseType = "required") {
   if (courseType === "elective") return getDocumentByPath(HNU_PAGE.paths.elective);
   if (courseType === "public") return getDocumentByPath(HNU_PAGE.paths.publicElective);
   return getDocumentByPath(HNU_PAGE.paths.required) || getDocumentByPath(HNU_PAGE.paths.elective) || getDocumentByPath(HNU_PAGE.paths.publicElective);
+}
+
+function getEnvironmentDiagnostics() {
+  const scheduleDocument = getScheduleDocument();
+  const bottomDocument = getBottomCourseListDocument();
+  const requiredDocument = getDocumentByPath(HNU_PAGE.paths.required);
+  const electiveDocument = getDocumentByPath(HNU_PAGE.paths.elective);
+  const publicDocument = getDocumentByPath(HNU_PAGE.paths.publicElective);
+
+  return {
+    frameKind: HnuPage.getCurrentFrameKind(),
+    url: location.href,
+    hasSelectionRound: hasEnteredSelectionRound(),
+    hasRoundEnterButton: Boolean(findRoundEnterButton()),
+    hasScheduleDocument: Boolean(scheduleDocument),
+    hasScheduleTable: Boolean(scheduleDocument?.querySelector(HNU_PAGE.selectors.scheduleTable)),
+    hasSelectBottomFrame: Boolean(HnuPage.getSelectBottomFrame?.()),
+    hasBottomCourseListDocument: Boolean(bottomDocument),
+    hasCourseSearch: Boolean(bottomDocument?.querySelector(HNU_PAGE.selectors.courseSearch)),
+    hasTeacherSearch: Boolean(bottomDocument?.querySelector(HNU_PAGE.selectors.teacherSearch)),
+    hasResultTable: Boolean(bottomDocument?.querySelector(HNU_PAGE.selectors.resultTable)),
+    hasRequiredList: Boolean(requiredDocument?.querySelector(HNU_PAGE.selectors.resultTable)),
+    hasElectiveList: Boolean(electiveDocument?.querySelector(HNU_PAGE.selectors.resultTable)),
+    hasPublicList: Boolean(publicDocument?.querySelector(HNU_PAGE.selectors.resultTable))
+  };
 }
 
 async function waitForCourseTypeDocument(courseType, timeout = 5000) {
@@ -1139,7 +1169,7 @@ function findConfirmedSelectedRow(rows, course) {
 function collectRetryableCourses(courses = [], scope = "all") {
   return normalizeSnapshotCourses(courses)
     .filter(course => scope === "all" ? true : (course.courseType || "required") === scope)
-    .filter(shouldRetryCourse);
+    .filter(contentResultStateHelpers.shouldRetryCourse);
 }
 
 async function confirmCourseSelection(course, courseListDocument, timing) {
@@ -1257,7 +1287,7 @@ function findConfirmedSelectedRow(rows, course) {
 function collectRetryableCourses(courses = [], scope = "all") {
   return normalizeSnapshotCourses(courses)
     .filter(course => scope === "all" ? true : (course.courseType || "required") === scope)
-    .filter(shouldRetryCourse);
+    .filter(contentResultStateHelpers.shouldRetryCourse);
 }
 
 async function waitForCourseListSteady(courseType, timing) {
@@ -1475,6 +1505,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
     if (message.type === "HNU_GET_FRAME_KIND") {
       sendResponse({ ok: true, frameKind: HnuPage.getCurrentFrameKind(), url: location.href });
+      return;
+    }
+
+    if (message.type === "HNU_GET_ENVIRONMENT_DIAGNOSTICS") {
+      sendResponse({ ok: true, diagnostics: getEnvironmentDiagnostics() });
+      return;
+    }
+
+    if (message.type === "HNU_AUTO_NAVIGATE") {
+      sendResponse({ ok: true, result: await autoNavigateToSelectionCenter() });
       return;
     }
 
