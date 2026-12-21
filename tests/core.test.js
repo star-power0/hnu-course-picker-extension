@@ -134,3 +134,40 @@ test("resaving snapshot preserves manual courseType, enabled and order", () => {
   assert.equal(merged[1].courseTypeManual, true);
   assert.equal(merged[1].enabled, false);
 });
+
+test("query stabilization rejects stale rows from the previous course", () => {
+  const prevCourse = { rowCount: 1, firstCourse: "过程控制系统", firstTeacher: "王良顺" };
+  const nextCourseSameCount = { rowCount: 1, firstCourse: "现代控制理论", firstTeacher: "唐荣年,李创,钱呈" };
+
+  assert.equal(matcher.isQueryRowsReady({
+    beforeSummary: prevCourse,
+    currentSummary: prevCourse,
+    targetCourseName: "现代控制理论",
+    stableCount: 3,
+    processing: false
+  }), false);
+
+  assert.equal(matcher.isQueryRowsReady({
+    beforeSummary: prevCourse,
+    currentSummary: nextCourseSameCount,
+    targetCourseName: "现代控制理论",
+    stableCount: 2,
+    processing: true
+  }), false);
+
+  assert.equal(matcher.isQueryRowsReady({
+    beforeSummary: prevCourse,
+    currentSummary: nextCourseSameCount,
+    targetCourseName: "现代控制理论",
+    stableCount: 2,
+    processing: false
+  }), true);
+
+  assert.equal(matcher.isQueryRowsReady({
+    beforeSummary: prevCourse,
+    currentSummary: prevCourse,
+    targetCourseName: "过程控制系统",
+    stableCount: 3,
+    processing: false
+  }), true);
+});

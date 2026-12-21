@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.22 - 2026-12-22
+
+- 修复「补跑失败项」执行后用失败子集覆盖完整课表快照的问题：补跑时保留全部快照课程，仅更新重试课程的结果与状态文案。
+- 修复连续查询与切换课类 Tab 偶发「未找到匹配课程」的竞态问题：
+  - `waitForQueryRows` 新增结果签名比对与 `#dataView_processing` 加载状态检测，不再把上一门课残留的旧行当作当前查询结果。
+  - `ensureCourseTypeTab` / `waitForCourseTypeDocument` 校验 `#selectTable` iframe URL 与 `readyState === "complete"`；切回不同课类 Tab 时重新执行列表稳态预热。
+  - 修复 `runCourseSelection` 循环内 `courseListDocument` 异常兜底作用域隐患。
+- 补充 `tests/core.test.js` 对防旧行误判的稳态判定单元测试。
+
 ## 0.1.21 - 2026-12-22
 
 - 修复保存课表快照时将选修/公选课程一律识别为必修的问题：保存时优先读取同域「选课结果」（`/jsxsd/xsxkjg/comeXkjglb?isktx=true`）中的「课程属性」按课名/分组/教师识别课类，并用课表卡片样式作兜底；兼容 `[分组xx]` 与 `(分组xx)` 格式。

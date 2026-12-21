@@ -491,7 +491,7 @@ function ensureFloatPanel() {
           return;
         }
         await HnuStorage.appendLog({ level: "warn", message: `手动补跑失败项：准备重试 ${retryCourses.length} 个任务。` });
-        const results = await runCourseSelection(retryCourses, document, { retryPass: true });
+        const results = await runCourseSelection(snapshot.courses, document, { retryPass: true });
         await patchStep(6, "success");
         const summary = contentResultStateHelpers.summarizeCourseResults((await HnuStorage.get(HNU_STORAGE_KEYS.snapshot))?.courses || []);
         await updateFloatPanelStatus(`补跑完成 / ${contentResultStateHelpers.formatResultSummary(summary)}`);
@@ -566,16 +566,32 @@ function getEnvironmentDiagnostics() {
   };
 }
 
-async function waitForCourseTypeDocument(courseType, timeout = 5000) {
+function getCourseTypePath(courseType) {
+  if (courseType === "required") return HNU_PAGE.paths.required;
+  if (courseType === "elective") return HNU_PAGE.paths.elective;
+  if (courseType === "public") return HNU_PAGE.paths.publicElective;
+  return "";
+}
+
+async function waitForCourseTypeDocument(courseType, timeout = 8000) {
   const start = Date.now();
   const targetLabel = HNU_COURSE_TYPES[courseType];
+  const expectedPath = getCourseTypePath(courseType);
   while (Date.now() - start < timeout) {
     const bottomFrame = HnuPage.getSelectBottomFrame?.();
     const bottomDocument = bottomFrame?.contentDocument;
     const activeTab = bottomDocument?.querySelector("li.layui-this");
     const activeText = normalizeText(activeTab?.innerText || "");
     const listDocument = getCourseListDocument(courseType);
-    if (activeText === targetLabel && listDocument?.querySelector(HNU_PAGE.selectors.courseSearch) && listDocument?.querySelector(HNU_PAGE.selectors.resultTable)) {
+    const urlMatched = !expectedPath || Boolean(listDocument?.location?.href?.includes(expectedPath));
+    const docReady = !listDocument || listDocument.readyState === "complete";
+    if (
+      activeText === targetLabel
+      && urlMatched
+      && docReady
+      && listDocument?.querySelector(HNU_PAGE.selectors.courseSearch)
+      && listDocument?.querySelector(HNU_PAGE.selectors.resultTable)
+    ) {
       return true;
     }
     await sleep(300);
@@ -587,13 +603,15 @@ async function ensureCourseTypeTab(courseType) {
   if (courseType === "all") return true;
   const targetCode = HNU_COURSE_TYPE_CODES[courseType];
   const targetLabel = HNU_COURSE_TYPES[courseType];
+  const expectedPath = getCourseTypePath(courseType);
   const bottomFrame = HnuPage.getSelectBottomFrame?.();
   const bottomDocument = bottomFrame?.contentDocument;
   if (!bottomDocument) return false;
 
   const activeTab = bottomDocument.querySelector("li.layui-this");
   const activeText = normalizeText(activeTab?.innerText || "");
-  if (activeText === targetLabel && getCourseListDocument(courseType)) {
+  const currentListDoc = getCourseListDocument(courseType);
+  if (activeText === targetLabel && currentListDoc && (!expectedPath || currentListDoc.location?.href?.includes(expectedPath))) {
     return true;
   }
 
@@ -1143,28 +1161,46 @@ async function appendDebugLog(entry) {
   await HnuStorage.appendLog({ level: "info", ...entry });
 }
 
-async function waitForQueryRows(queryDocument, previousRowCount, courseName, maxAttempts = 12, interval = 250) {
-  let lastRowCount = -1;
+function isQueryProcessing(queryDocument) {
+  const indicator = queryDocument?.querySelector?.("#dataView_processing");
+  if (!indicator) return false;
+  const style = queryDocument.defaultView?.getComputedStyle?.(indicator);
+  return style ? style.display !== "none" && style.visibility !== "hidden" : false;
+}
+
+async function waitForQueryRows(queryDocument, beforeSummaryOrCount, courseName, maxAttempts = 16, interval = 250) {
+  const beforeSummary = typeof beforeSummaryOrCount === "object" && beforeSummaryOrCount !== null
+    ? beforeSummaryOrCount
+    : { rowCount: Number(beforeSummaryOrCount) || 0, firstCourse: "", firstTeacher: "" };
+  let lastSignature = "";
   let stableCount = 0;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     await sleep(interval);
+    const processing = isQueryProcessing(queryDocument);
     const summary = getResultDebugSummary(queryDocument);
+    const signature = getQuerySummarySignature(summary);
     await appendDebugLog({
       courseName,
-      message: `调试：等待结果稳定 第${attempt}次 rows=${summary.rowCount} 首行=${summary.firstCourse}`
+      message: `调试：等待结果稳定 第${attempt}次 rows=${summary.rowCount} 首行=${summary.firstCourse}${processing ? " (加载中)" : ""}`
     });
 
-    if (summary.rowCount === lastRowCount) {
+    if (processing) {
+      lastSignature = "";
+      stableCount = 0;
+      continue;
+    }
+
+    if (signature === lastSignature) {
       stableCount += 1;
     } else {
-      lastRowCount = summary.rowCount;
+      lastSignature = signature;
       stableCount = 1;
     }
 
-    if (summary.rowCount > 0 && stableCount >= 2) return summary;
-    if (summary.rowCount === 0 && previousRowCount === 0 && stableCount >= 2) return summary;
-    if (summary.rowCount !== previousRowCount && stableCount >= 2) return summary;
+    if (isQueryRowsReady({ beforeSummary, currentSummary: summary, targetCourseName: courseName, stableCount, processing })) {
+      return summary;
+    }
   }
 
   return getResultDebugSummary(queryDocument);
@@ -1211,7 +1247,7 @@ async function queryCourse(course, rootDocument = document, timing = getSelectio
   const triggerType = triggerQuerySubmit(queryDocument, listWindow, queryButton, courseInput);
 
   await sleep(timing.queryWait + 500);
-  const afterSummary = await waitForQueryRows(queryDocument, beforeSummary.rowCount, course.courseName);
+  const afterSummary = await waitForQueryRows(queryDocument, beforeSummary, course.courseName);
   await appendDebugLog({
     courseName: course.courseName,
     message: `调试：查询后 触发=${triggerType} kcxx=${courseInput.value || "空"} skls=${teacherInput.value || "空"} 行数=${afterSummary.rowCount} 首行=${afterSummary.firstCourse} 首师=${afterSummary.firstTeacher || "空"}`
@@ -1356,8 +1392,7 @@ async function waitForCourseListSteady(courseType, timing) {
     message: `首次进入${getCourseTypeText(courseType)}，先等待页面稳定后再开始第一门查询。`
   });
   await sleep(timing.queryWait);
-  const beforeSummary = getResultDebugSummary(courseListDocument);
-  const stableSummary = await waitForQueryRows(courseListDocument, beforeSummary.rowCount, `${getCourseTypeText(courseType)}预热`, 6, 250);
+  const stableSummary = await waitForQueryRows(courseListDocument, { rowCount: -1, firstCourse: "", firstTeacher: "" }, `${getCourseTypeText(courseType)}预热`, 6, 250);
   await HnuStorage.appendLog({
     level: "info",
     message: `预热完成：${getCourseTypeText(courseType)} rows=${stableSummary.rowCount} 首行=${stableSummary.firstCourse}`
@@ -1374,7 +1409,8 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
   const scope = options.courseType || "all";
   const enabledCourses = normalizeSnapshotCourses(courses)
     .filter(course => course.enabled !== false)
-    .filter(course => scope === "all" ? true : (course.courseType || "required") === scope);
+    .filter(course => scope === "all" ? true : (course.courseType || "required") === scope)
+    .filter(course => options.retryPass ? contentResultStateHelpers.shouldRetryCourse(course) : true);
   const runState = await getRunState();
   const startIndex = options.resume ? Math.min(runState.nextIndex || 0, enabledCourses.length) : 0;
 
@@ -1393,7 +1429,7 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
 
   let latestCourses = normalizeSnapshotCourses(courses);
   const results = [];
-  const warmedCourseTypes = new Set();
+  let activeTabCourseType = null;
 
   try {
     for (let index = startIndex; index < enabledCourses.length; index += 1) {
@@ -1422,14 +1458,16 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
         lastAction: "processing"
       });
 
+      let courseListDocument = null;
       try {
+        const needWarmup = activeTabCourseType !== courseType;
         const switched = await ensureCourseTypeTab(courseType);
         if (!switched) throw new Error(`未找到${getCourseTypeText(courseType)}入口`);
-        const courseListDocument = warmedCourseTypes.has(courseType)
-          ? getCourseListDocument(courseType)
-          : await waitForCourseListSteady(courseType, timing);
+        courseListDocument = needWarmup
+          ? await waitForCourseListSteady(courseType, timing)
+          : getCourseListDocument(courseType);
         if (!courseListDocument) throw new Error(`未打开${getCourseTypeText(courseType)}列表页`);
-        warmedCourseTypes.add(courseType);
+        activeTabCourseType = courseType;
         await HnuStorage.appendLog({ level: "info", courseName: course.courseName, message: `开始查询（${createCourseTypeMessage(courseType)} / 稳定模式）` });
         const rows = await queryCourse(course, courseListDocument, timing);
         const matchDetails = rows.map(row => ({
@@ -1623,7 +1661,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return;
       }
       await HnuStorage.appendLog({ level: "warn", message: `手动补跑失败项：准备重试 ${retryCourses.length} 个任务。` });
-      sendResponse({ ok: true, results: await runCourseSelection(retryCourses, document, { courseType, retryPass: true }), retried: retryCourses.length });
+      sendResponse({ ok: true, results: await runCourseSelection(snapshot.courses, document, { courseType, retryPass: true }), retried: retryCourses.length });
       return;
     }
 

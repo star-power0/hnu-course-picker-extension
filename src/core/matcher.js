@@ -246,3 +246,31 @@ function applyCourseSnapshotPreferences(courses = [], previousCourses = []) {
     };
   });
 }
+
+function getQuerySummarySignature(summary = {}) {
+  return [
+    Number(summary.rowCount) || 0,
+    normalizeCourseName(summary.firstCourse || ""),
+    normalizeText(summary.firstTeacher || "")
+  ].join("|");
+}
+
+function isQueryRowsReady({ beforeSummary = {}, currentSummary = {}, targetCourseName = "", stableCount = 0, processing = false } = {}) {
+  if (processing) return false;
+
+  const currentCount = Number(currentSummary.rowCount) || 0;
+  const beforeCount = Number(beforeSummary.rowCount) || 0;
+  const changedFromBefore = getQuerySummarySignature(currentSummary) !== getQuerySummarySignature(beforeSummary);
+
+  if (changedFromBefore && stableCount >= 2) return true;
+  if (currentCount === 0 && beforeCount === 0 && stableCount >= 3) return true;
+
+  if (!changedFromBefore && currentCount > 0) {
+    const targetNorm = normalizeCourseName(targetCourseName);
+    const firstNorm = normalizeCourseName(currentSummary.firstCourse || "");
+    const sameCourseName = Boolean(targetNorm && firstNorm && (firstNorm === targetNorm || includesLoose(firstNorm, targetNorm)));
+    return sameCourseName && stableCount >= 3;
+  }
+
+  return false;
+}
