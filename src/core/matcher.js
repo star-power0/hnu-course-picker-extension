@@ -6,7 +6,7 @@ function normalizeText(value) {
 }
 
 function normalizeCourseName(value) {
-  return normalizeText(value).replace(/\(分组\d+\)|（分组\d+）/g, "");
+  return normalizeText(value).replace(/[（(\[【]分组\d+[）)\]】]/g, "");
 }
 
 function stripCourseCategorySuffix(value) {
@@ -14,7 +14,7 @@ function stripCourseCategorySuffix(value) {
 }
 
 function extractGroup(value) {
-  const match = normalizeText(value).match(/[（(](分组\d+)[）)]/);
+  const match = normalizeText(value).match(/[（(\[【](分组\d+)[）)\]】]/);
   return match ? match[1] : "";
 }
 
@@ -150,4 +150,99 @@ function explainCourseMatch(row, snapshot) {
 
 function isSelectable(row) {
   return row.actionText === "选课" && Number(row.remaining || 0) > 0;
+}
+
+function mapCourseAttributeToType(attributeText = "") {
+  const text = normalizeText(attributeText);
+  if (!text) return "";
+  if (text.includes("公选") || text.includes("公共选修") || text.includes("通识") || text.includes("任选")) {
+    return "public";
+  }
+  if (text.includes("必修")) return "required";
+  if (text.includes("选修") || text.includes("限选")) return "elective";
+  return "";
+}
+
+function inferCourseTypeFromCardClass(className = "", entryCount = 1) {
+  const text = String(className || "");
+  if (text.includes("color-bixiu")) return "required";
+  if (text.includes("color-xuanxiu") || text.includes("color-xianxuan")) return "elective";
+  if (text.includes("color-gongxuan") || text.includes("color-renxuan")) return "public";
+  // In HNU selectTable, standalone elective cards omit any color-* class.
+  if (entryCount === 1 && !/color-/.test(text)) return "elective";
+  return "";
+}
+
+function resolveCourseTypeFromSelectionResults(course, selectionRows = []) {
+  const targetName = normalizeCourseName(course?.courseName || "");
+  if (!targetName) return "";
+
+  const targetGroup = normalizeText(course?.group || extractGroup(course?.rawCourseName || ""));
+  const targetTeacher = normalizeText(course?.teacher || "");
+
+  const nameMatches = selectionRows.filter(row => {
+    const rowName = normalizeCourseName(row.courseName || "");
+    const mapped = mapCourseAttributeToType(row.courseAttr || row.courseType || "");
+    return mapped && rowName === targetName;
+  });
+  if (!nameMatches.length) return "";
+
+  const groupMatches = targetGroup
+    ? nameMatches.filter(row => {
+      const rowGroup = normalizeText(row.group || extractGroup(row.courseName || ""));
+      return !rowGroup || rowGroup === targetGroup;
+    })
+    : nameMatches;
+  const pool = groupMatches.length ? groupMatches : nameMatches;
+
+  const teacherMatches = targetTeacher
+    ? pool.filter(row => includesLoose(row.teacher, targetTeacher))
+    : pool;
+  const finalPool = teacherMatches.length ? teacherMatches : pool;
+  const resolvedTypes = Array.from(new Set(
+    finalPool.map(row => mapCourseAttributeToType(row.courseAttr || row.courseType || "")).filter(Boolean)
+  ));
+
+  if (resolvedTypes.length === 1) return resolvedTypes[0];
+  return teacherMatches.length ? (resolvedTypes[0] || "") : "";
+}
+
+function buildCourseIdentityKey(course = {}) {
+  return [
+    normalizeCourseName(course.courseName),
+    normalizeText(course.teacher),
+    normalizeText(course.group)
+  ].join("|");
+}
+
+function applyCourseSnapshotPreferences(courses = [], previousCourses = []) {
+  const prevByKey = new Map();
+  previousCourses.forEach((prev, idx) => {
+    const key = buildCourseIdentityKey(prev);
+    if (key && !prevByKey.has(key)) {
+      prevByKey.set(key, { ...prev, _prevIndex: Number.isFinite(prev.order) ? prev.order : idx });
+    }
+  });
+
+  return courses.map((course, idx) => {
+    const prev = prevByKey.get(buildCourseIdentityKey(course));
+    if (!prev) {
+      return {
+        ...course,
+        order: previousCourses.length + idx
+      };
+    }
+
+    const keepManualType = Boolean(prev.courseTypeManual && prev.courseType);
+    return {
+      ...course,
+      id: prev.id || course.id,
+      enabled: prev.enabled !== false,
+      order: prev._prevIndex,
+      courseType: keepManualType ? prev.courseType : (course.courseType || prev.courseType || "required"),
+      courseTypeManual: keepManualType,
+      lastResult: prev.lastResult || course.lastResult || "waiting",
+      lastMessage: prev.lastMessage || course.lastMessage || "未开始"
+    };
+  });
 }

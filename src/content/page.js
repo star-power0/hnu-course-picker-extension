@@ -7,7 +7,7 @@ const HNU_PAGE = {
     bottom: "/xsxk/selectBottom",
     required: "/xsxkkc/getBxxkxx",
     elective: "/xsxkkc/getXxxk",
-    publicElective: "/xsxkkc/getGgxxkxk"
+    publicElective: "/xsxkkc/getGgxxk"
   },
   selectors: {
     scheduleTable: "table.display",

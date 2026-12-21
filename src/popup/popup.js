@@ -581,7 +581,9 @@ async function resetTask() {
 async function updateCourseType(courseId, courseType) {
   const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
   if (!snapshot?.courses?.length) return;
-  const courses = normalizeCourses(snapshot.courses).map(course => course.id === courseId ? { ...course, courseType } : course);
+  const courses = normalizeCourses(snapshot.courses).map(course =>
+    course.id === courseId ? { ...course, courseType, courseTypeManual: true } : course
+  );
   await saveSnapshotCourses(courses);
 }
 

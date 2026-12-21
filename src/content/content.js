@@ -181,6 +181,7 @@ function createSnapshotCourse(partial, index) {
       weeksText: partial.weeksText || ""
     }].filter(slot => slot.weekday || slot.period || slot.timeText),
     courseType: partial.courseType || "required",
+    courseTypeManual: Boolean(partial.courseTypeManual),
     enabled: partial.enabled !== false,
     order: Number.isFinite(partial.order) ? partial.order : index,
     lastResult: partial.lastResult || "waiting",
@@ -899,7 +900,7 @@ function parseScheduleCardEntries(card) {
   return entries;
 }
 
-function parseScheduleSnapshot(rootDocument = document) {
+function parseScheduleSnapshot(rootDocument = document, selectionRows = []) {
   const table = rootDocument.querySelector(HNU_PAGE.selectors.scheduleTable);
   if (!table) return [];
 
@@ -915,13 +916,21 @@ function parseScheduleSnapshot(rootDocument = document) {
       const cards = Array.from(cell.querySelectorAll(HNU_PAGE.selectors.scheduleCard));
       cards.forEach(card => {
         const entries = parseScheduleCardEntries(card);
+        const cardCourseType = inferCourseTypeFromCardClass(card.className, entries.length);
         entries.forEach(entry => {
           if (!entry.rawCourseName || !entry.teacher) return;
+          const courseName = normalizeCourseName(entry.rawCourseName);
+          const group = extractGroup(entry.rawCourseName);
+          const detectedCourseType = resolveCourseTypeFromSelectionResults(
+            { courseName, rawCourseName: entry.rawCourseName, group, teacher: entry.teacher },
+            selectionRows
+          ) || cardCourseType || "required";
+
           courses.push({
             id: crypto.randomUUID(),
-            courseName: normalizeCourseName(entry.rawCourseName),
+            courseName,
             rawCourseName: entry.rawCourseName,
-            group: extractGroup(entry.rawCourseName),
+            group,
             teacher: entry.teacher,
             weeksText: entry.weeksText || "",
             weekday: getWeekdayFromIndex(dayIndex),
@@ -933,6 +942,7 @@ function parseScheduleSnapshot(rootDocument = document) {
               timeText: `${getWeekdayFromIndex(dayIndex)} ${period}`,
               weeksText: entry.weeksText || ""
             }],
+            courseType: detectedCourseType,
             enabled: true
           });
         });
@@ -999,11 +1009,53 @@ function parseCourseRows(rootDocument = document) {
   });
 }
 
+async function fetchSelectionResultRows() {
+  try {
+    const response = await fetch("/jsxsd/xsxkjg/comeXkjglb?isktx=true", { credentials: "include" });
+    if (!response.ok) return [];
+    const html = await response.text();
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const table = doc.querySelector("table");
+    if (!table) return [];
+
+    const headers = Array.from(table.querySelectorAll("thead th, tr:first-child th"))
+      .map(th => normalizeText(th.textContent || ""));
+    const indexOf = label => headers.findIndex(header => header === label);
+    const nameIdx = indexOf("课程名称");
+    const attrIdx = indexOf("课程属性");
+    const teacherIdx = indexOf("上课教师");
+    if (nameIdx < 0 || attrIdx < 0) return [];
+
+    return Array.from(table.querySelectorAll("tbody tr")).map(row => {
+      const cells = Array.from(row.children);
+      const courseName = normalizeText(cells[nameIdx]?.textContent || "");
+      const courseAttr = normalizeText(cells[attrIdx]?.textContent || "");
+      const teacher = teacherIdx >= 0 ? normalizeText(cells[teacherIdx]?.textContent || "") : "";
+      return {
+        courseName,
+        group: extractGroup(courseName),
+        teacher,
+        courseAttr
+      };
+    }).filter(item => item.courseName && item.courseAttr);
+  } catch (_error) {
+    return [];
+  }
+}
+
 async function saveCurrentScheduleSnapshot() {
   const scheduleDocument = getScheduleDocument();
   if (!scheduleDocument) throw new Error("未找到课表区域，请先进入正修选课中心并点击进入选课");
 
-  const courses = parseScheduleSnapshot(scheduleDocument);
+  const [previousSnapshot, selectionRows] = await Promise.all([
+    HnuStorage.get(HNU_STORAGE_KEYS.snapshot),
+    fetchSelectionResultRows()
+  ]);
+
+  const parsedCourses = parseScheduleSnapshot(scheduleDocument, selectionRows);
+  const courses = normalizeSnapshotCourses(
+    applyCourseSnapshotPreferences(parsedCourses, previousSnapshot?.courses || [])
+  );
   const snapshot = {
     version: 2,
     createdAt: new Date().toISOString(),
@@ -1020,7 +1072,12 @@ async function saveCurrentScheduleSnapshot() {
     totalCount: courses.filter(course => course.enabled !== false).length,
     lastAction: "snapshot"
   });
-  await HnuStorage.appendLog({ level: "info", message: `保存课表快照：${courses.length} 门` });
+  const electiveCount = courses.filter(course => course.courseType === "elective").length;
+  const publicCount = courses.filter(course => course.courseType === "public").length;
+  await HnuStorage.appendLog({
+    level: "info",
+    message: `保存课表快照：${courses.length} 门（必修 ${courses.length - electiveCount - publicCount} / 选修 ${electiveCount} / 公选 ${publicCount}）`
+  });
   return snapshot;
 }
 

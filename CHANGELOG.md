@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.21 - 2026-12-22
+
+- 修复保存课表快照时将选修/公选课程一律识别为必修的问题：保存时优先读取同域「选课结果」（`/jsxsd/xsxkjg/comeXkjglb?isktx=true`）中的「课程属性」按课名/分组/教师识别课类，并用课表卡片样式作兜底；兼容 `[分组xx]` 与 `(分组xx)` 格式。
+- 修复再次保存课表快照覆盖用户手动修改的问题：在侧边栏手动切换课类时记录 `courseTypeManual` 标记，重保存快照时保留用户手动设置的课类、勾选状态与排序。
+- 修正 `src/content/page.js` 中公选课列表路径为 `/xsxkkc/getGgxxk`。
+- 补充 `tests/core.test.js` 课类识别与重保存保留偏好的单元测试。
+
 ## 0.1.20 - 2026-12-22
 
 - 新增 `16x16`、`32x32`、`48x48`、`128x128` 扩展图标文件（`icons/icon-*.png`），并在 `manifest.json` 中配置 `icons` 与 `action.default_icon`。
