@@ -25,10 +25,15 @@ const COURSE_TYPE_TEXT = {
   public: "公选"
 };
 
+const FLOAT_VISIBLE_KEY = "hnuCoursePicker.floatVisible";
+const LOG_PREVIEW_LIMIT = 25;
+
 let dragCourseId = null;
 let dragDropPosition = null;
 let dragArmedCourseId = null;
 let activeDrag = null;
+let logsExpanded = false;
+let floatPanelState = { connected: false, visible: false };
 
 async function getActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -206,6 +211,11 @@ function renderRunState(runState = {}, snapshot = null) {
   document.querySelector("#runStateInfo").textContent = `状态：${stateText} / 进度：${Math.min(runState.completedCount || 0, total)} / ${total}${resumeText} / ${resultStateHelpers.formatResultSummary(summary)}`;
 }
 
+const SOURCE_CHIP_TEXT = {
+  "course-list": "第一志愿 · 列表",
+  manual: "手动"
+};
+
 function createCourseCard(course, index, courses) {
   const checkbox = createElement("input", {
     attrs: {
@@ -215,18 +225,8 @@ function createCourseCard(course, index, courses) {
       checked: course.enabled !== false
     }
   });
-  const typeSelect = createElement("select", {
-    className: "course-type-select",
-    attrs: {
-      "data-action": "change-course-type",
-      "data-course-id": course.id
-    }
-  }, [
-    createElement("option", { text: "必修", attrs: { value: "required", selected: course.courseType === "required" } }),
-    createElement("option", { text: "选修", attrs: { value: "elective", selected: course.courseType === "elective" } }),
-    createElement("option", { text: "公选", attrs: { value: "public", selected: course.courseType === "public" } })
-  ]);
   const metaText = `${course.teacher || "未识别教师"} / ${course.timeText || "未识别时间"}${course.group ? ` / ${course.group}` : ""}${course.timeSlots?.length > 1 ? ` / 已合并 ${course.timeSlots.length} 个时间片` : ""}`;
+  const currentType = course.courseType || "required";
 
   return createElement("article", {
     className: `course-card course-card-${course.lastResult || "waiting"}`,
@@ -235,32 +235,43 @@ function createCourseCard(course, index, courses) {
     createElement("div", { className: "course-card-top" }, [
       createElement("label", { className: "course-toggle" }, [
         checkbox,
-        createElement("span", { text: String(index + 1) })
+        createElement("span", { className: "course-order", text: String(index + 1) })
       ]),
+      ...(course.source && course.source !== "schedule" ? [createElement("span", { className: "course-source-chip", text: SOURCE_CHIP_TEXT[course.source] || course.source })] : [createElement("span", { className: "course-source-chip course-source-schedule", text: "课表" })]),
       createElement("div", { className: "course-actions" }, [
         createElement("button", { className: "order-button", text: "↑", attrs: { "data-action": "move-up", "data-course-id": course.id, disabled: index === 0, title: "上移" } }),
         createElement("button", { className: "order-button", text: "↓", attrs: { "data-action": "move-down", "data-course-id": course.id, disabled: index === courses.length - 1, title: "下移" } }),
-        createElement("button", { className: "drag-handle", text: "⋮⋮", attrs: { draggable: "true", "data-action": "drag-handle", "data-course-id": course.id, title: "拖动排序" } })
+        createElement("button", { className: "drag-handle", text: "⋮⋮", attrs: { draggable: "true", "data-action": "drag-handle", "data-course-id": course.id, title: "拖动排序" } }),
+        createElement("button", { className: "order-button order-remove", text: "×", attrs: { "data-action": "remove-course", "data-course-id": course.id, title: "移除课程" } })
       ])
     ]),
     createElement("div", { className: "course-title", text: course.courseName }),
     createElement("div", { className: "course-meta", text: metaText }),
     createElement("div", { className: "course-type-row" }, [
-      createElement("span", { className: "course-type-label", text: "课类" }),
-      typeSelect
+      createElement("div", {
+        className: "course-type-segmented",
+        attrs: { role: "group", "aria-label": "课程类型" }
+      }, ["required", "elective", "public"].map(type => createElement("button", {
+        className: `segment-button${type === currentType ? " is-active" : ""}`,
+        text: COURSE_TYPE_TEXT[type],
+        attrs: {
+          type: "button",
+          "data-action": "change-course-type",
+          "data-course-id": course.id,
+          "data-course-type": type,
+          "aria-pressed": type === currentType ? "true" : "false"
+        }
+      }))),
+      createElement("span", { className: `course-status course-status-${course.lastResult || "waiting"}`, text: course.enabled === false ? "已跳过" : (course.lastResult === "waiting" ? "等待" : course.lastResult === "success" ? "成功" : course.lastResult === "warn" ? "跳过" : "失败") })
     ]),
-    createElement("div", { className: "course-footer" }, [
-      createElement("span", { className: `course-status course-status-${course.lastResult || "waiting"}`, text: course.enabled !== false ? "参与选课" : "已跳过" }),
-      createElement("span", { className: "course-type-chip", text: COURSE_TYPE_TEXT[course.courseType || "required"] || "必修" }),
-      createElement("span", { className: "course-message", text: course.lastMessage || "未开始" })
-    ])
+    createElement("div", { className: "course-message", text: course.lastMessage || "未开始" })
   ]);
 }
 
 function renderSnapshot(snapshot) {
   const list = document.querySelector("#snapshotInfo");
   if (!snapshot?.courses?.length) {
-    replaceChildren(list, [createElement("div", { className: "snapshot-empty", text: "暂无快照" })]);
+    replaceChildren(list, [createElement("div", { className: "snapshot-empty", text: "暂无快照，保存课表快照后将在此展示课程卡片。" })]);
     renderRetryAction(null);
     return;
   }
@@ -272,8 +283,16 @@ function renderSnapshot(snapshot) {
 
 function renderLogs(logs = []) {
   const container = document.querySelector("#logs");
-  replaceChildren(container, logs.length
-    ? logs.map(log => createElement("article", { className: `log-item log-item-${log.level || "info"}` }, [
+  const visibleLogs = logsExpanded ? logs : logs.slice(0, LOG_PREVIEW_LIMIT);
+  const toggle = document.querySelector("#toggleAllLogs");
+  if (toggle) {
+    toggle.hidden = logs.length <= LOG_PREVIEW_LIMIT;
+    toggle.textContent = logsExpanded
+      ? `收起日志（默认显示 ${LOG_PREVIEW_LIMIT} 条）`
+      : `展开全部日志（共 ${logs.length} 条）`;
+  }
+  replaceChildren(container, visibleLogs.length
+    ? visibleLogs.map(log => createElement("article", { className: `log-item log-item-${log.level || "info"}` }, [
       createElement("div", { className: "log-head" }, [
         createElement("span", { className: "log-badge", text: getLogLabel(log.level || "info") }),
         createElement("span", { className: "log-time", text: log.time || "" })
@@ -288,7 +307,6 @@ function formatDiagnosticValue(value) {
   if (typeof value === "boolean") return value ? "已识别" : "未识别";
   return value || "未知";
 }
-
 function renderDiagnostics(diagnostics = {}) {
   const container = document.querySelector("#diagnosticsInfo");
   const items = [
@@ -550,10 +568,57 @@ async function stopSelection() {
   setStatus("已停止并重置运行进度，可重新开始正式选课。快照和日志已保留。");
 }
 
+async function probeFloatPanelState() {
+  const tab = await getTargetTab();
+  if (!tab?.id || !isHnuTab(tab)) {
+    floatPanelState = { connected: false, visible: false };
+    return floatPanelState;
+  }
+  try {
+    const response = await chrome.tabs.sendMessage(tab.id, { type: "HNU_GET_FLOAT_PANEL_STATE" }, { frameId: 0 });
+    if (response?.ok) {
+      floatPanelState = { connected: true, visible: Boolean(response.visible) };
+      return floatPanelState;
+    }
+  } catch (_error) {
+    // Content script not injected on this tab yet.
+  }
+  floatPanelState = { connected: false, visible: false };
+  return floatPanelState;
+}
+
+function renderFloatPanelButton() {
+  const button = document.querySelector("#showFloatPanel");
+  if (!button) return;
+  if (!floatPanelState.connected) {
+    button.textContent = "仅教务页可用";
+    button.disabled = true;
+    button.classList.remove("is-visible");
+    return;
+  }
+  button.disabled = false;
+  button.classList.toggle("is-visible", floatPanelState.visible);
+  button.textContent = floatPanelState.visible ? "隐藏悬浮窗" : "重新显示悬浮窗";
+}
+
 async function showFloatPanel() {
-  const response = await sendToActiveTab({ type: "HNU_SHOW_FLOAT_PANEL" });
-  if (!response.ok) throw new Error(response.error);
-  setStatus("已重新显示页面悬浮窗，快照、日志和进度未清空。");
+  const nextVisible = !floatPanelState.visible;
+  const tab = await getTargetTab();
+  if (!tab?.id || !isHnuTab(tab)) throw new Error("请先切换到海南大学教务系统标签页。");
+  let response;
+  try {
+    response = await chrome.tabs.sendMessage(tab.id, { type: "HNU_SET_FLOAT_PANEL_VISIBLE", visible: nextVisible }, { frameId: 0 });
+    if (!response?.ok) {
+      response = await chrome.tabs.sendMessage(tab.id, { type: "HNU_SHOW_FLOAT_PANEL" }, { frameId: 0 });
+    }
+  } catch (error) {
+    throw new Error(`插件连接页面失败：${error?.message || error}`);
+  }
+  if (!response?.ok) throw new Error(response?.error || "悬浮窗操作失败");
+  floatPanelState = { connected: true, visible: nextVisible };
+  await chrome.storage.local.set({ [FLOAT_VISIBLE_KEY]: nextVisible });
+  renderFloatPanelButton();
+  setStatus(nextVisible ? "已显示页面悬浮窗，快照、日志和进度未清空。" : "已隐藏页面悬浮窗，快照、日志和进度未清空。");
 }
 
 async function diagnosePage() {
@@ -677,7 +742,7 @@ async function finishPointerDrag(container, clientY) {
 function bindSnapshotInteractions() {
   const container = document.querySelector("#snapshotInfo");
   container.addEventListener("pointerdown", event => {
-    const blockedTarget = event.target.closest("input, button, select, option, label.course-toggle, .course-actions, .course-type-row");
+    const blockedTarget = event.target.closest("input, button, select, option, label.course-toggle, .course-actions, .course-type-row, .course-type-segmented");
     const card = event.target.closest(".course-card");
     if (!card || blockedTarget) {
       dragArmedCourseId = null;
@@ -746,20 +811,29 @@ function bindSnapshotInteractions() {
       } catch (error) {
         setStatus(error.message);
       }
-      return;
-    }
-
-    if (target.matches("[data-action='change-course-type']")) {
-      try {
-        await updateCourseType(target.dataset.courseId, target.value);
-        setStatus(`已改为${COURSE_TYPE_TEXT[target.value] || "必修"}`);
-      } catch (error) {
-        setStatus(error.message);
-      }
     }
   });
 
   container.addEventListener("click", async event => {
+    const segmentButton = event.target.closest("[data-action='change-course-type']");
+    if (segmentButton) {
+      const type = segmentButton.dataset.courseType;
+      try {
+        await updateCourseType(segmentButton.dataset.courseId, type);
+        setStatus(`已改为${COURSE_TYPE_TEXT[type] || "必修"}`);
+      } catch (error) {
+        setStatus(error.message);
+      }
+      return;
+    }
+    const removeButton = event.target.closest("[data-action='remove-course']");
+    if (removeButton) {
+      const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+      const courses = normalizeCourses(snapshot?.courses || []).filter(course => course.id !== removeButton.dataset.courseId);
+      await HnuStorage.set(HNU_STORAGE_KEYS.snapshot, { ...snapshot, courses });
+      setStatus("已移除快照课程");
+      return;
+    }
     const button = event.target.closest("[data-action='move-up'], [data-action='move-down']");
     if (!button) return;
     try {
@@ -773,6 +847,13 @@ function bindSnapshotInteractions() {
 
 chrome.storage.onChanged.addListener(async (changes, areaName) => {
   if (areaName !== "local") return;
+
+  if (changes[FLOAT_VISIBLE_KEY]) {
+    if (floatPanelState.connected) {
+      floatPanelState = { connected: true, visible: Boolean(changes[FLOAT_VISIBLE_KEY].newValue) };
+    }
+    renderFloatPanelButton();
+  }
 
   if (changes[HNU_STORAGE_KEYS.state]) {
     renderSteps(changes[HNU_STORAGE_KEYS.state].newValue || { steps: {} });
@@ -812,7 +893,11 @@ bind("#pauseSelection", pauseSelection);
 bind("#resumeSelection", resumeSelection);
 bind("#stopSelection", stopSelection);
 bind("#showFloatPanel", showFloatPanel);
-bind("#refreshLogs", refreshLogs);
+bind("#refreshLogs", () => refreshLogs());
+bind("#toggleAllLogs", () => {
+  logsExpanded = !logsExpanded;
+  refreshLogs(false);
+});
 bind("#toggleDebug", toggleDebug);
 bind("#resetTask", resetTask);
 bindSnapshotInteractions();
@@ -832,6 +917,8 @@ async function initializePopup() {
     await loadDebugEnabled();
     renderRunState(await loadRunState(), await HnuStorage.get(HNU_STORAGE_KEYS.snapshot));
     await reconcileEnvironmentSteps();
+    await probeFloatPanelState();
+    renderFloatPanelButton();
     setStatus("快照、日志和运行进度会保留在浏览器本地。若已保存快照，进入选课页面后可直接开始正式选课；关闭侧边栏或悬浮窗不会清空，只有手动“重置本次任务”才会清除。");
   } catch (error) {
     setStatus(`侧边栏初始化失败：${error.message}`);

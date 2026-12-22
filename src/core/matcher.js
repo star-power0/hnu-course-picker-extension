@@ -95,6 +95,12 @@ function matchesTime(rowTimeText, targetTimeText) {
   });
 }
 
+function matchesWeeks(rowTimeText, courseName, weeksText) {
+  if (!weeksText) return true;
+  const requiredWeeks = normalizeText(weeksText).split(/[\/／;；,，]+/).map(normalizeText).filter(Boolean);
+  return requiredWeeks.every(week => includesLoose(rowTimeText, week) || includesLoose(courseName, week));
+}
+
 function courseMatchesSnapshot(row, snapshot) {
   const rowCourseName = normalizeCourseName(row.courseName);
   const snapshotCourseName = normalizeCourseName(snapshot.courseName);
@@ -112,7 +118,7 @@ function courseMatchesSnapshot(row, snapshot) {
     ? `${snapshot.weekday} ${snapshot.period}`
     : snapshot.timeText;
   const timeMatches = matchesTime(row.timeText, targetTimeText);
-  const weeksMatches = !snapshot.weeksText || includesLoose(row.timeText, snapshot.weeksText) || includesLoose(row.courseName, snapshot.weeksText);
+  const weeksMatches = matchesWeeks(row.timeText, row.courseName, snapshot.weeksText);
 
   return nameMatches && teacherMatches && groupMatches && timeMatches && weeksMatches;
 }
@@ -134,7 +140,7 @@ function explainCourseMatch(row, snapshot) {
     ? `${snapshot.weekday} ${snapshot.period}`
     : snapshot.timeText;
   const timeMatches = matchesTime(row.timeText, targetTimeText);
-  const weeksMatches = !snapshot.weeksText || includesLoose(row.timeText, snapshot.weeksText) || includesLoose(row.courseName, snapshot.weeksText);
+  const weeksMatches = matchesWeeks(row.timeText, row.courseName, snapshot.weeksText);
 
   return {
     matched: nameMatches && teacherMatches && groupMatches && timeMatches && weeksMatches,
@@ -215,6 +221,55 @@ function buildCourseIdentityKey(course = {}) {
   ].join("|");
 }
 
+function courseListRowToSnapshotCourse(row = {}, courseType = "required", order = 0) {
+  const timeSlots = splitTimeSlots(row.timeText || "").map(timeText => {
+    const weekdayIndex = extractWeekdayIndex(timeText);
+    const periodRange = extractPrimaryPeriodRanges(timeText)[0];
+    const weeksMatch = timeText.match(/\d+\s*[-~至]\s*\d+\s*周/);
+    return {
+      weekday: weekdayIndex ? `星期${"一二三四五六日"[weekdayIndex - 1]}` : "",
+      period: periodRange ? `${periodRange.start}-${periodRange.end}` : "",
+      timeText,
+      weeksText: weeksMatch ? weeksMatch[0].replace(/\s+/g, "") : ""
+    };
+  });
+  const firstSlot = timeSlots[0] || {};
+  return {
+    id: row.id || `list-${row.code || normalizeCourseName(row.courseName)}-${normalizeText(row.teacher)}`,
+    code: normalizeText(row.code),
+    courseName: normalizeCourseName(row.courseName),
+    rawCourseName: row.courseName || "",
+    group: row.group || extractGroup(row.courseName || ""),
+    teacher: parseTeacher(row.teacher || ""),
+    weekday: firstSlot.weekday || "",
+    period: firstSlot.period || "",
+    timeText: timeSlots.map(slot => slot.timeText).filter(Boolean).join(" / "),
+    weeksText: timeSlots.map(slot => slot.weeksText).filter(Boolean).join(" / "),
+    timeSlots,
+    courseType,
+    courseTypeManual: false,
+    enabled: true,
+    order,
+    lastResult: "waiting",
+    lastMessage: "未开始",
+    source: "course-list"
+  };
+}
+
+function insertCourseWithPriority(courses = [], candidate = {}) {
+  const key = buildCourseIdentityKey(candidate);
+  if (courses.some(course => buildCourseIdentityKey(course) === key)) return courses;
+  const next = courses.slice();
+  const name = normalizeCourseName(candidate.courseName);
+  const backupIndex = next.findIndex(course => normalizeCourseName(course.courseName) === name);
+  next.splice(backupIndex < 0 ? next.length : backupIndex, 0, candidate);
+  return next.map((course, order) => ({ ...course, order }));
+}
+
+function shouldSkipBackupCourse(course = {}, succeededCourseNames = new Set()) {
+  return succeededCourseNames.has(normalizeCourseName(course.courseName));
+}
+
 function applyCourseSnapshotPreferences(courses = [], previousCourses = []) {
   const prevByKey = new Map();
   previousCourses.forEach((prev, idx) => {
@@ -224,11 +279,12 @@ function applyCourseSnapshotPreferences(courses = [], previousCourses = []) {
     }
   });
 
-  return courses.map((course, idx) => {
+  const merged = courses.map((course, idx) => {
     const prev = prevByKey.get(buildCourseIdentityKey(course));
     if (!prev) {
       return {
         ...course,
+        source: course.source || "schedule",
         order: previousCourses.length + idx
       };
     }
@@ -237,6 +293,8 @@ function applyCourseSnapshotPreferences(courses = [], previousCourses = []) {
     return {
       ...course,
       id: prev.id || course.id,
+      code: course.code || prev.code,
+      source: prev.source || course.source || "schedule",
       enabled: prev.enabled !== false,
       order: prev._prevIndex,
       courseType: keepManualType ? prev.courseType : (course.courseType || prev.courseType || "required"),
@@ -244,7 +302,18 @@ function applyCourseSnapshotPreferences(courses = [], previousCourses = []) {
       lastResult: prev.lastResult || course.lastResult || "waiting",
       lastMessage: prev.lastMessage || course.lastMessage || "未开始"
     };
-  });
+  }).concat(previousCourses.filter(prev => ["course-list", "manual"].includes(prev.source || "schedule")
+    && !courses.some(course => buildCourseIdentityKey(course) === buildCourseIdentityKey(prev)))
+    .map((course, idx) => ({ ...course, source: course.source || "schedule", order: courses.length + idx })));
+  for (const previous of previousCourses.filter(course => ["course-list", "manual"].includes(course.source || "schedule"))) {
+    const currentIndex = merged.findIndex(course => buildCourseIdentityKey(course) === buildCourseIdentityKey(previous));
+    if (currentIndex < 0) continue;
+    const [preferred] = merged.splice(currentIndex, 1);
+    const sameNameIndex = merged.findIndex(course => normalizeCourseName(course.courseName) === normalizeCourseName(preferred.courseName));
+    if (sameNameIndex >= 0) merged.splice(sameNameIndex, 0, preferred);
+    else merged.splice(currentIndex, 0, preferred);
+  }
+  return merged.map((course, order) => ({ ...course, order }));
 }
 
 function getQuerySummarySignature(summary = {}) {

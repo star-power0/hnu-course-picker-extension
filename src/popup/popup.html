@@ -8,12 +8,11 @@
 <body>
   <main>
     <h1>海南大学选课助手</h1>
-    <p id="status">HTML 0.1.22 已加载，等待脚本启动</p>
+    <p id="status">HTML 0.1.23 已加载，等待脚本启动</p>
 
     <section>
       <div class="section-head">
         <h2>执行进度</h2>
-        <button id="retryFailedSelection" class="secondary" hidden>补跑失败项（0）</button>
       </div>
       <ol id="steps" class="steps"></ol>
       <p id="runStateInfo" class="hint strong">状态：待命 / 进度：0 / 0</p>
@@ -34,15 +33,20 @@
 
     <section>
       <h2>正式选课</h2>
-      <button id="runRequiredSelection">开始必修</button>
-      <button id="runElectiveSelection">开始选修</button>
-      <button id="runPublicSelection">开始公选</button>
-      <button id="runAllSelection">开始全部</button>
-      <button id="pauseSelection">暂停</button>
-      <button id="resumeSelection">继续</button>
-      <button id="stopSelection" class="secondary">停止并重置进度</button>
-      <button id="showFloatPanel" class="secondary">重新显示悬浮窗</button>
+      <button id="runAllSelection" class="primary-cta">开始全部选课</button>
+      <div class="type-row">
+        <button id="runRequiredSelection" class="secondary">仅必修</button>
+        <button id="runElectiveSelection" class="secondary">仅选修</button>
+        <button id="runPublicSelection" class="secondary">仅公选</button>
+      </div>
       <p class="hint">单类模式只跑对应课类；全部模式按当前总顺序运行，并自动切到底部对应课类按钮。</p>
+      <div class="run-controls">
+        <button id="pauseSelection" class="secondary">暂停</button>
+        <button id="resumeSelection" class="secondary">继续</button>
+        <button id="stopSelection" class="secondary">停止重置</button>
+        <button id="showFloatPanel" class="secondary float-toggle">重新显示悬浮窗</button>
+      </div>
+      <button id="retryFailedSelection" class="secondary retry-btn" hidden>补跑失败项（0）</button>
     </section>
 
     <section>
@@ -50,7 +54,10 @@
         <h2>日志</h2>
         <button id="toggleDebug" class="tiny-toggle" aria-pressed="false">调试 关</button>
       </div>
-      <button id="refreshLogs">刷新日志</button>
+      <div class="log-toolbar">
+        <button id="refreshLogs" class="secondary">刷新日志</button>
+        <button id="toggleAllLogs" class="secondary" hidden>展开全部日志</button>
+      </div>
       <div id="logs" class="logs-list panel">暂无日志</div>
     </section>
 

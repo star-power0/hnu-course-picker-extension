@@ -44,14 +44,28 @@ function findNestedFrame(path) {
   return findFrameInDocument(document, path);
 }
 
-function getCurrentFrameKind() {
-  if (isHnuPath(HNU_PAGE.paths.table)) return "schedule";
-  if (isHnuPath(HNU_PAGE.paths.required)) return "requiredCourses";
-  if (isHnuPath(HNU_PAGE.paths.elective)) return "electiveCourses";
-  if (isHnuPath(HNU_PAGE.paths.publicElective)) return "publicCourses";
-  if (isHnuPath(HNU_PAGE.paths.bottom)) return "selectBottom";
-  if (isHnuPath(HNU_PAGE.paths.selectMain)) return "selectMain";
-  if (isHnuPath(HNU_PAGE.paths.roundList)) return "roundList";
+function getCurrentFrameKind(targetDocument = document) {
+  let href = "";
+  try { href = targetDocument.location.href; } catch (_error) { href = ""; }
+  const matches = path => href.includes(path);
+  if (matches(HNU_PAGE.paths.table)) return "schedule";
+  if (matches(HNU_PAGE.paths.required)) return "requiredCourses";
+  if (matches(HNU_PAGE.paths.elective)) return "electiveCourses";
+  if (matches(HNU_PAGE.paths.publicElective)) return "publicCourses";
+  if (matches(HNU_PAGE.paths.bottom)) {
+    const activeFrame = targetDocument.querySelector("iframe#selectTable");
+    const activeHref = activeFrame?.contentDocument?.location?.href || "";
+    if (activeHref.includes(HNU_PAGE.paths.elective)) return "electiveCourses";
+    if (activeHref.includes(HNU_PAGE.paths.publicElective)) return "publicCourses";
+    if (activeHref.includes(HNU_PAGE.paths.required)) return "requiredCourses";
+    const activeTab = targetDocument.querySelector("li.layui-this")?.innerText || "";
+    if (/公选|公共选修/.test(activeTab)) return "publicCourses";
+    if (/选修/.test(activeTab)) return "electiveCourses";
+    if (/必修/.test(activeTab)) return "requiredCourses";
+    return "selectBottom";
+  }
+  if (matches(HNU_PAGE.paths.selectMain)) return "selectMain";
+  if (matches(HNU_PAGE.paths.roundList)) return "roundList";
   return "unknown";
 }
 

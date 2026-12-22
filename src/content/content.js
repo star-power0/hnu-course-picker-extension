@@ -181,6 +181,8 @@ function createSnapshotCourse(partial, index) {
       weeksText: partial.weeksText || ""
     }].filter(slot => slot.weekday || slot.period || slot.timeText),
     courseType: partial.courseType || "required",
+    source: partial.source || "schedule",
+    code: partial.code || "",
     courseTypeManual: Boolean(partial.courseTypeManual),
     enabled: partial.enabled !== false,
     order: Number.isFinite(partial.order) ? partial.order : index,
@@ -424,6 +426,16 @@ function ensureFloatPanel() {
       </div>
     </div>`;
   document.body.appendChild(panel);
+  chrome.storage.local.get("hnuCoursePicker.floatVisible").then(values => {
+    if (!panel.isConnected) return;
+    const visible = typeof values["hnuCoursePicker.floatVisible"] === "boolean"
+      ? values["hnuCoursePicker.floatVisible"]
+      : true;
+    panel.style.display = visible ? "" : "none";
+    if (typeof values["hnuCoursePicker.floatVisible"] !== "boolean") {
+      chrome.storage.local.set({ "hnuCoursePicker.floatVisible": true });
+    }
+  });
   enableFloatPanelDrag(panel);
   renderFloatPanelSteps();
 
@@ -439,6 +451,7 @@ function ensureFloatPanel() {
       }
       if (action === "close") {
         panel.style.display = "none";
+        await chrome.storage.local.set({ "hnuCoursePicker.floatVisible": false });
         return;
       }
       if (action === "pause") {
@@ -1002,7 +1015,7 @@ function parseCourseRows(rootDocument = document) {
     action: indexOf("操作")
   };
 
-  return Array.from(table.querySelectorAll("tbody tr")).map(row => {
+  const rows = Array.from(table.querySelectorAll("tbody tr")).map(row => {
     const cells = Array.from(row.children);
     const read = key => indexes[key] >= 0 ? normalizeText(cells[indexes[key]]?.innerText || "") : "";
     const actionCell = indexes.action >= 0 ? cells[indexes.action] : null;
@@ -1025,6 +1038,60 @@ function parseCourseRows(rootDocument = document) {
       actionLink
     };
   });
+  const frameKind = window.HnuPage?.getCurrentFrameKind?.(rootDocument);
+  const courseType = frameKind === "electiveCourses" ? "elective" : frameKind === "publicCourses" ? "public" : "required";
+  rows.forEach(item => {
+    const actionCell = indexes.action >= 0 ? item.row.children[indexes.action] : item.row;
+    if (!actionCell || actionCell.querySelector("[data-hnu-add-snapshot]")) return;
+    const button = rootDocument.createElement("button");
+    button.type = "button";
+    button.textContent = "加入快照";
+    button.dataset.hnuAddSnapshot = "true";
+    button.style.cssText = "margin-left:6px;padding:2px 6px;font-size:12px;cursor:pointer";
+    HnuStorage.get(HNU_STORAGE_KEYS.snapshot).then(snapshot => {
+      if (snapshot?.courses?.some(course => buildCourseIdentityKey(course) === buildCourseIdentityKey(item))) {
+        button.textContent = "已在快照";
+      }
+    });
+    button.addEventListener("click", async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot) || { version: 2, createdAt: new Date().toISOString(), courses: [] };
+      const candidate = courseListRowToSnapshotCourse(item, courseType, snapshot.courses.length);
+      const courses = applyCourseSnapshotPreferences([candidate], snapshot.courses);
+      const next = insertCourseWithPriority(snapshot.courses, courses[0]);
+      await HnuStorage.set(HNU_STORAGE_KEYS.snapshot, { ...snapshot, courses: next });
+      const runState = await getRunState();
+      if (!runState.running) await setRunState({ totalCount: next.filter(course => course.enabled !== false).length });
+      button.textContent = "已在快照";
+    });
+    actionCell.appendChild(button);
+  });
+  return rows;
+}
+
+function observeCourseListDocument(listDocument) {
+  if (!listDocument?.documentElement || listDocument.__hnuPickerListObserved) return;
+  listDocument.__hnuPickerListObserved = true;
+  const mount = () => parseCourseRows(listDocument);
+  mount();
+  new MutationObserver(mount).observe(listDocument.documentElement, { childList: true, subtree: true });
+}
+
+function observeCourseLists() {
+  const mountCurrent = () => {
+    if (document.querySelector(HNU_PAGE.selectors.resultTable)) observeCourseListDocument(document);
+    const frame = HnuPage.getBottomListFrame?.();
+    if (frame) {
+      if (!frame.dataset.hnuPickerObserved) {
+        frame.dataset.hnuPickerObserved = "true";
+        frame.addEventListener("load", () => observeCourseListDocument(frame.contentDocument));
+      }
+      observeCourseListDocument(frame.contentDocument);
+    }
+  };
+  mountCurrent();
+  if (window.top === window) new MutationObserver(mountCurrent).observe(document.documentElement, { childList: true, subtree: true });
 }
 
 async function fetchSelectionResultRows() {
@@ -1429,6 +1496,7 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
 
   let latestCourses = normalizeSnapshotCourses(courses);
   const results = [];
+  const succeededCourseNames = new Set();
   let activeTabCourseType = null;
 
   try {
@@ -1448,6 +1516,15 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
 
       const course = enabledCourses[index];
       const courseType = course.courseType || "required";
+      if (shouldSkipBackupCourse(course, succeededCourseNames)) {
+        const message = "第一志愿已抢中，跳过保底备选";
+        results.push({ courseName: course.courseName, status: "skipped", message });
+        latestCourses = await markCourseResult(latestCourses, course.id, "warn", message);
+        await HnuStorage.appendLog({ level: "info", courseName: course.courseName, message });
+        await setRunState({ running: !HNU_RUNTIME.paused, paused: HNU_RUNTIME.paused, currentIndex: index, nextIndex: Math.min(index + 1, enabledCourses.length), completedCount: index + 1, totalCount: enabledCourses.length, lastAction: HNU_RUNTIME.paused ? "paused" : "processing" });
+        if (!HNU_RUNTIME.paused) await sleep(timing.betweenWait);
+        continue;
+      }
       await setRunState({
         running: true,
         paused: false,
@@ -1511,6 +1588,7 @@ async function runCourseSelection(courses, rootDocument = document, options = {}
                     ? "学校提示此课程已选"
                     : "列表已刷新为退课";
             results.push({ courseName: course.courseName, status: "success", message: successMessage });
+            succeededCourseNames.add(normalizeCourseName(course.courseName));
             latestCourses = await markCourseResult(latestCourses, course.id, "success", successMessage);
             await HnuStorage.appendLog({ level: "success", courseName: course.courseName, message: successSignal.source === "ajax"
               ? `学校接口已明确返回成功：${successSignal.message || "success=true"}`
@@ -1617,8 +1695,26 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       ensureFloatPanel();
       const panel = document.querySelector("#hnu-picker-float");
       if (panel) panel.style.display = "";
+      await chrome.storage.local.set({ "hnuCoursePicker.floatVisible": true });
       await renderFloatPanelSteps();
-      sendResponse({ ok: true });
+      sendResponse({ ok: true, visible: true });
+      return;
+    }
+
+    if (message.type === "HNU_GET_FLOAT_PANEL_STATE") {
+      const panel = document.querySelector("#hnu-picker-float");
+      sendResponse({ ok: true, visible: Boolean(panel && panel.style.display !== "none") });
+      return;
+    }
+
+    if (message.type === "HNU_SET_FLOAT_PANEL_VISIBLE") {
+      ensureFloatPanel();
+      const panel = document.querySelector("#hnu-picker-float");
+      const visible = Boolean(message.visible);
+      if (panel) panel.style.display = visible ? "" : "none";
+      await chrome.storage.local.set({ "hnuCoursePicker.floatVisible": visible });
+      if (visible) await renderFloatPanelSteps();
+      sendResponse({ ok: true, visible });
       return;
     }
 
@@ -1717,6 +1813,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 
 ensureAlertBridge();
 ensureFloatPanel();
+observeCourseLists();
 
 runPendingAutoNavigate().catch(error => {
   HnuStorage.appendLog({ level: "error", message: `自动进入选课中心失败：${error.message}` });

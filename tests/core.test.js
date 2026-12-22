@@ -135,6 +135,59 @@ test("resaving snapshot preserves manual courseType, enabled and order", () => {
   assert.equal(merged[1].enabled, false);
 });
 
+test("course list rows become snapshot candidates even when full, and survive schedule resaves", () => {
+  const candidate = matcher.courseListRowToSnapshotCourse({
+    code: "CS101", courseName: "数据结构（分组02）", teacher: "教师:张三",
+    group: "分组02", remaining: "0", actionText: "已满",
+    timeText: "星期一 1-2节 1-16周；星期三 3-4节 1-16周"
+  }, "elective");
+  assert.equal(candidate.source, "course-list");
+  assert.equal(candidate.code, "CS101");
+  assert.equal(candidate.courseType, "elective");
+  assert.equal(candidate.timeSlots.length, 2);
+  const row = { courseName: candidate.courseName, teacher: candidate.teacher, group: candidate.group, timeText: candidate.timeText };
+  assert.equal(matcher.courseMatchesSnapshot(row, candidate), true);
+  assert.equal(matcher.explainCourseMatch(row, candidate).matched, true);
+
+  const manual = { id: "m1", courseName: "手动课程", teacher: "李四", group: "", source: "manual", courseType: "required" };
+  const merged = matcher.applyCourseSnapshotPreferences([{ id: "s1", courseName: "已选课程", teacher: "王五", group: "", courseType: "required" }], [candidate, manual]);
+  assert.deepEqual(merged.map(course => course.id), ["s1", candidate.id, "m1"]);
+  assert.equal(merged[1].source, "course-list");
+  assert.equal(merged[2].source, "manual");
+});
+
+test("schedule resave deduplicates a list candidate and defaults legacy source", () => {
+  const previous = [{ id: "list1", code: "CS101", courseName: "数据结构", teacher: "张三", group: "", source: "course-list", enabled: false }];
+  const merged = matcher.applyCourseSnapshotPreferences([{ id: "schedule1", code: "CS101", courseName: "数据结构", teacher: "张三", group: "", courseType: "required" }], previous);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].id, "list1");
+  assert.equal(merged[0].source, "course-list");
+  assert.equal(merged[0].enabled, false);
+  assert.equal(matcher.applyCourseSnapshotPreferences([{ courseName: "旧课程", teacher: "赵六", group: "" }], [])[0].source, "schedule");
+});
+
+test("course list priority stays ahead of same-name backups after a schedule resave", () => {
+  const backup = { id: "backup", courseName: "数据结构", teacher: "王五", group: "", source: "schedule", order: 0 };
+  const firstChoice = matcher.courseListRowToSnapshotCourse({ courseName: "数据结构", teacher: "张三" }, "elective");
+  const inserted = matcher.insertCourseWithPriority([backup], firstChoice);
+  assert.deepEqual(inserted.map(course => course.teacher), ["张三", "王五"]);
+  const resaved = matcher.applyCourseSnapshotPreferences([backup], inserted);
+  assert.deepEqual(resaved.map(course => course.teacher), ["张三", "王五"]);
+  assert.equal(resaved[0].source, "course-list");
+  assert.equal(resaved[1].source, "schedule");
+});
+
+test("same-name courses remain distinct and successful first choices skip only matching backups", () => {
+  const backup = { courseName: "操作系统", teacher: "李四", group: "" };
+  const theoretical = { courseName: "操作系统[理论]", teacher: "李四", group: "" };
+  const practical = { courseName: "操作系统[课内实践]", teacher: "李四", group: "" };
+  const succeeded = new Set([matcher.normalizeCourseName("操作系统")]);
+  assert.equal(matcher.shouldSkipBackupCourse(backup, succeeded), true);
+  assert.equal(matcher.shouldSkipBackupCourse(theoretical, succeeded), false);
+  assert.equal(matcher.shouldSkipBackupCourse(practical, succeeded), false);
+  assert.notEqual(matcher.buildCourseIdentityKey({ courseName: "操作系统", teacher: "张三" }), matcher.buildCourseIdentityKey({ courseName: "操作系统", teacher: "李四" }));
+});
+
 test("query stabilization rejects stale rows from the previous course", () => {
   const prevCourse = { rowCount: 1, firstCourse: "过程控制系统", firstTeacher: "王良顺" };
   const nextCourseSameCount = { rowCount: 1, firstCourse: "现代控制理论", firstTeacher: "唐荣年,李创,钱呈" };
