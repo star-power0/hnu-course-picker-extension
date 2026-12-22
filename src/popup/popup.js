@@ -33,7 +33,10 @@ let dragDropPosition = null;
 let dragArmedCourseId = null;
 let activeDrag = null;
 let logsExpanded = false;
-let floatPanelState = { connected: false, visible: false };
+let floatPanelState = { connected: false, visible: false, isHnuTab: false };
+let tabRefreshTimer = null;
+let tabRefreshPromise = null;
+let tabRefreshQueued = false;
 
 async function getActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -75,6 +78,39 @@ async function sendToActiveTab(message) {
 
 function setStatus(text) {
   document.querySelector("#status").textContent = text;
+}
+
+function setSelectionFeedback(message, level = "warn") {
+  const feedback = document.querySelector("#selectionFeedback");
+  if (!feedback) return;
+  feedback.hidden = !message;
+  feedback.textContent = message || "";
+  feedback.className = message ? `inline-feedback is-${level}` : "inline-feedback";
+}
+
+function clearSelectionFeedback() {
+  setSelectionFeedback("");
+}
+
+async function reportSelectionIssue(message, level = "warn") {
+  setSelectionFeedback(message, level);
+  setStatus(message);
+  await HnuStorage.appendLog({ level, message });
+  await refreshLogs(false);
+}
+
+async function handleActionError(error, { selection = false } = {}) {
+  const message = error?.message || String(error);
+  if (selection) setSelectionFeedback(message, "error");
+  setStatus(message);
+  await HnuStorage.appendLog({ level: "error", message });
+  await refreshLogs(false);
+  try {
+    await refreshTabEnvironment();
+  } catch (_refreshError) {
+    // Keep the original action error visible.
+  }
+  if (selection) await syncFinalStepStatus();
 }
 
 function createElement(tagName, options = {}, children = []) {
@@ -193,6 +229,30 @@ const resultStateHelpers = window.HnuResultState || {
   formatResultSummary: summary => `结果：成功 ${summary.success || 0} / 警告 ${summary.warn || 0} / 失败 ${summary.error || 0}`,
   getRetryableCount: () => 0
 };
+
+function getEnabledCoursesForType(snapshot, courseType = "all") {
+  return normalizeCourses(snapshot?.courses || [])
+    .filter(course => course.enabled !== false)
+    .filter(course => courseType === "all" || (course.courseType || "required") === courseType);
+}
+
+function getSelectionPrecheckMessage(snapshot, courseType = "all", { retry = false } = {}) {
+  if (!snapshot?.courses?.length) {
+    return "还没有保存课表快照，请先保存课表快照后再试。";
+  }
+  const enabledCourses = getEnabledCoursesForType(snapshot, courseType);
+  if (!enabledCourses.length) {
+    const typeLabel = courseType === "all" ? "" : COURSE_TYPE_TEXT[courseType] || "对应课类";
+    return typeLabel
+      ? `当前快照中没有启用的${typeLabel}课程，请先启用或调整课类。`
+      : "当前快照中没有启用的课程，请先启用至少一门课程。";
+  }
+  if (retry && resultStateHelpers.getRetryableCount(enabledCourses) === 0) {
+    const typeLabel = courseType === "all" ? "" : COURSE_TYPE_TEXT[courseType] || "对应课类";
+    return typeLabel ? `当前${typeLabel}没有可补跑的失败项。` : "当前没有可补跑的失败项。";
+  }
+  return "";
+}
 
 function renderRetryAction(snapshot = null) {
   const button = document.querySelector("#retryFailedSelection");
@@ -405,6 +465,36 @@ async function reconcileEnvironmentSteps() {
   await syncSnapshotStep(snapshot);
 }
 
+async function refreshTabEnvironment() {
+  if (tabRefreshPromise) {
+    tabRefreshQueued = true;
+    return tabRefreshPromise;
+  }
+  tabRefreshPromise = (async () => {
+    do {
+      tabRefreshQueued = false;
+      await reconcileEnvironmentSteps();
+      await probeFloatPanelState();
+      renderFloatPanelButton();
+    } while (tabRefreshQueued);
+  })();
+  try {
+    await tabRefreshPromise;
+  } finally {
+    tabRefreshPromise = null;
+  }
+}
+
+function scheduleTabEnvironmentRefresh() {
+  clearTimeout(tabRefreshTimer);
+  tabRefreshTimer = setTimeout(() => {
+    tabRefreshTimer = null;
+    refreshTabEnvironment().catch(error => {
+      setStatus(`页面状态刷新失败：${error?.message || error}`);
+    });
+  }, 150);
+}
+
 async function openOfficial() {
   await patchStep(1, "running");
   const response = await chrome.runtime.sendMessage({ type: "HNU_OPEN_OFFICIAL" });
@@ -416,10 +506,16 @@ async function openOfficial() {
 
 async function autoNavigate() {
   await patchStep(3, "running");
-  const response = await sendToActiveTab({ type: "HNU_AUTO_NAVIGATE" });
-  if (!response.ok) {
+  let response;
+  try {
+    response = await sendToActiveTab({ type: "HNU_AUTO_NAVIGATE" });
+  } catch (error) {
+    await handleActionError(error);
+    return;
+  }
+  if (!response?.ok) {
     await patchStep(3, "error");
-    throw new Error(response.error);
+    throw new Error(response?.error || "自动进入选课中心失败");
   }
   await patchStep(2, "success");
   await patchStep(3, response.result.centerOpened ? "success" : "error");
@@ -430,31 +526,53 @@ async function autoNavigate() {
 
 async function saveSnapshot() {
   await patchStep(5, "running");
-  const response = await sendToActiveTab({ type: "HNU_SAVE_SNAPSHOT" });
-  if (!response.ok) {
+  let response;
+  try {
+    response = await sendToActiveTab({ type: "HNU_SAVE_SNAPSHOT" });
+  } catch (error) {
+    await handleActionError(error);
+    return;
+  }
+  if (!response?.ok) {
     await patchStep(5, "error");
-    throw new Error(response.error);
+    throw new Error(response?.error || "保存课表快照失败");
   }
   renderSnapshot(response.snapshot);
   renderRunState(await loadRunState(), response.snapshot);
   await refreshLogs(false);
   await syncSnapshotStep(response.snapshot);
   await patchStep(6, "waiting");
+  clearSelectionFeedback();
   setStatus(`已保存 ${response.snapshot.courses.length} 门课程`);
 }
 
 async function runSelection(courseType = "all") {
+  const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+  const blockMessage = getSelectionPrecheckMessage(snapshot, courseType);
+  if (blockMessage) {
+    await patchStep(6, "waiting");
+    await reportSelectionIssue(blockMessage, "warn");
+    return;
+  }
+
+  clearSelectionFeedback();
   scrollToLogs();
   await patchStep(6, "running");
-  const response = await sendToActiveTab({ type: "HNU_RUN_SELECTION", courseType });
-  if (!response.ok) {
+  let response;
+  try {
+    response = await sendToActiveTab({ type: "HNU_RUN_SELECTION", courseType });
+  } catch (error) {
+    await handleActionError(error, { selection: true });
+    return;
+  }
+  if (!response?.ok) {
     await patchStep(6, "error");
-    throw new Error(response.error);
+    throw new Error(response?.error || "正式选课启动失败");
   }
   const runState = await loadRunState();
   await syncFinalStepStatus();
-  const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
-  const summary = resultStateHelpers.summarizeCourseResults(snapshot?.courses || []);
+  const latestSnapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+  const summary = resultStateHelpers.summarizeCourseResults(latestSnapshot?.courses || []);
   const label = courseType === "all" ? "全部" : COURSE_TYPE_TEXT[courseType];
   await HnuStorage.appendLog({
     level: "info",
@@ -469,17 +587,33 @@ async function runSelection(courseType = "all") {
 }
 
 async function resumeSelection() {
+  const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+  const currentRunState = await loadRunState();
+  const blockMessage = getSelectionPrecheckMessage(snapshot, currentRunState.activeCourseType || "all");
+  if (blockMessage) {
+    await patchStep(6, "waiting");
+    await reportSelectionIssue(blockMessage, "warn");
+    return;
+  }
+
+  clearSelectionFeedback();
   scrollToLogs();
   await patchStep(6, "running");
-  const response = await sendToActiveTab({ type: "HNU_RESUME_SELECTION" });
-  if (!response.ok) {
+  let response;
+  try {
+    response = await sendToActiveTab({ type: "HNU_RESUME_SELECTION" });
+  } catch (error) {
+    await handleActionError(error, { selection: true });
+    return;
+  }
+  if (!response?.ok) {
     await patchStep(6, "error");
-    throw new Error(response.error);
+    throw new Error(response?.error || "继续选课失败");
   }
   const runState = await loadRunState();
   await syncFinalStepStatus();
-  const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
-  const summary = resultStateHelpers.summarizeCourseResults(snapshot?.courses || []);
+  const latestSnapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+  const summary = resultStateHelpers.summarizeCourseResults(latestSnapshot?.courses || []);
   await HnuStorage.appendLog({
     level: "info",
     message: `继续任务结束：${response.results.length} 个 / ${resultStateHelpers.formatResultSummary(summary)}`
@@ -491,15 +625,30 @@ async function resumeSelection() {
 }
 
 async function retryFailedSelection(courseType = "all") {
+  const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+  const blockMessage = getSelectionPrecheckMessage(snapshot, courseType, { retry: true });
+  if (blockMessage) {
+    await patchStep(6, "waiting");
+    await reportSelectionIssue(blockMessage, "warn");
+    return;
+  }
+
+  clearSelectionFeedback();
   scrollToLogs();
   await patchStep(6, "running");
-  const response = await sendToActiveTab({ type: "HNU_RETRY_FAILED_SELECTION", courseType });
-  if (!response.ok) {
-    await patchStep(6, "error");
-    throw new Error(response.error);
+  let response;
+  try {
+    response = await sendToActiveTab({ type: "HNU_RETRY_FAILED_SELECTION", courseType });
+  } catch (error) {
+    await handleActionError(error, { selection: true });
+    return;
   }
-  const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
-  const summary = resultStateHelpers.summarizeCourseResults(snapshot?.courses || []);
+  if (!response?.ok) {
+    await patchStep(6, "error");
+    throw new Error(response?.error || "补跑失败项失败");
+  }
+  const latestSnapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+  const summary = resultStateHelpers.summarizeCourseResults(latestSnapshot?.courses || []);
   await HnuStorage.appendLog({
     level: "info",
     message: response.retried
@@ -571,19 +720,19 @@ async function stopSelection() {
 async function probeFloatPanelState() {
   const tab = await getTargetTab();
   if (!tab?.id || !isHnuTab(tab)) {
-    floatPanelState = { connected: false, visible: false };
+    floatPanelState = { connected: false, visible: false, isHnuTab: false };
     return floatPanelState;
   }
   try {
     const response = await chrome.tabs.sendMessage(tab.id, { type: "HNU_GET_FLOAT_PANEL_STATE" }, { frameId: 0 });
     if (response?.ok) {
-      floatPanelState = { connected: true, visible: Boolean(response.visible) };
+      floatPanelState = { connected: true, visible: Boolean(response.visible), isHnuTab: true };
       return floatPanelState;
     }
   } catch (_error) {
     // Content script not injected on this tab yet.
   }
-  floatPanelState = { connected: false, visible: false };
+  floatPanelState = { connected: false, visible: false, isHnuTab: true };
   return floatPanelState;
 }
 
@@ -591,7 +740,7 @@ function renderFloatPanelButton() {
   const button = document.querySelector("#showFloatPanel");
   if (!button) return;
   if (!floatPanelState.connected) {
-    button.textContent = "仅教务页可用";
+    button.textContent = floatPanelState.isHnuTab ? "悬浮窗（请刷新教务页）" : "悬浮窗（请先打开教务页）";
     button.disabled = true;
     button.classList.remove("is-visible");
     return;
@@ -615,7 +764,7 @@ async function showFloatPanel() {
     throw new Error(`插件连接页面失败：${error?.message || error}`);
   }
   if (!response?.ok) throw new Error(response?.error || "悬浮窗操作失败");
-  floatPanelState = { connected: true, visible: nextVisible };
+  floatPanelState = { connected: true, visible: nextVisible, isHnuTab: true };
   await chrome.storage.local.set({ [FLOAT_VISIBLE_KEY]: nextVisible });
   renderFloatPanelButton();
   setStatus(nextVisible ? "已显示页面悬浮窗，快照、日志和进度未清空。" : "已隐藏页面悬浮窗，快照、日志和进度未清空。");
@@ -640,6 +789,7 @@ async function resetTask() {
   renderSnapshot(null);
   renderLogs([]);
   renderRunState({}, null);
+  clearSelectionFeedback();
   setStatus("已重置本次任务");
 }
 
@@ -850,7 +1000,7 @@ chrome.storage.onChanged.addListener(async (changes, areaName) => {
 
   if (changes[FLOAT_VISIBLE_KEY]) {
     if (floatPanelState.connected) {
-      floatPanelState = { connected: true, visible: Boolean(changes[FLOAT_VISIBLE_KEY].newValue) };
+      floatPanelState = { ...floatPanelState, visible: Boolean(changes[FLOAT_VISIBLE_KEY].newValue) };
     }
     renderFloatPanelButton();
   }
@@ -903,11 +1053,18 @@ bind("#resetTask", resetTask);
 bindSnapshotInteractions();
 bindStepInteractions();
 
+chrome.tabs.onActivated.addListener(scheduleTabEnvironmentRefresh);
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => {
+  if (changeInfo.status !== "complete" && !changeInfo.url) return;
+  scheduleTabEnvironmentRefresh();
+});
+
 async function initializePopup() {
   renderSteps({ steps: {} });
   renderSnapshot(null);
   renderLogs([]);
   renderRunState({}, null);
+  renderFloatPanelButton();
   setStatus("正在读取本地状态...");
 
   try {
@@ -916,11 +1073,11 @@ async function initializePopup() {
     await refreshLogs(false);
     await loadDebugEnabled();
     renderRunState(await loadRunState(), await HnuStorage.get(HNU_STORAGE_KEYS.snapshot));
-    await reconcileEnvironmentSteps();
-    await probeFloatPanelState();
-    renderFloatPanelButton();
+    await refreshTabEnvironment();
     setStatus("快照、日志和运行进度会保留在浏览器本地。若已保存快照，进入选课页面后可直接开始正式选课；关闭侧边栏或悬浮窗不会清空，只有手动“重置本次任务”才会清除。");
   } catch (error) {
+    floatPanelState = { connected: false, visible: false, isHnuTab: false };
+    renderFloatPanelButton();
     setStatus(`侧边栏初始化失败：${error.message}`);
   }
 }

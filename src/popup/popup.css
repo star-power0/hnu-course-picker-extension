@@ -298,6 +298,33 @@ button.primary-cta:hover {
   font-weight: 600;
 }
 
+.inline-feedback {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid #fdba74;
+  border-radius: 10px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.inline-feedback[hidden] {
+  display: none;
+}
+
+.inline-feedback.is-warn {
+  border-color: #fdba74;
+  background: #fff7ed;
+  color: #9a3412;
+}
+
+.inline-feedback.is-error {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
 .snapshot-list,
 .logs-list,
 .diagnostics-list {
