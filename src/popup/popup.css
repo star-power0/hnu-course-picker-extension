@@ -332,6 +332,22 @@ button.primary-cta:hover {
   gap: 10px;
 }
 
+.snapshot-list {
+  max-height: 360px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.logs-list {
+  max-height: 240px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
 .diagnostics-list[hidden] {
   display: none;
 }
@@ -370,6 +386,8 @@ button.primary-cta:hover {
 
 .course-card {
   position: relative;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 10px 12px;
   border: 1px solid #dbe4f0;
   border-radius: 12px;

@@ -26,7 +26,7 @@ const COURSE_TYPE_TEXT = {
 };
 
 const FLOAT_VISIBLE_KEY = "hnuCoursePicker.floatVisible";
-const LOG_PREVIEW_LIMIT = 25;
+const LOG_PREVIEW_LIMIT = 10;
 
 let dragCourseId = null;
 let dragDropPosition = null;
