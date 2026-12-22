@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "海南大学选课助手",
-  "version": "0.1.25",
+  "version": "0.1.26",
   "description": "通过侧边栏与页面悬浮窗保存预选课表快照，并按快照辅助执行正式选课。",
   "icons": {
     "16": "icons/icon-16.png",

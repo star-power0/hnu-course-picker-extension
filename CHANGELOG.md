@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.26 - 2026-12-22
+
+- 新增三态快照角色共享判定与界面区分：
+  - 在 `src/core/result-state.js` 新增共享函数 `HnuResultState.getSnapshotCourseRole(course, allCourses)`，统一区分 `first-choice`、`backup`、`schedule`。
+  - 网页选课列表操作列按钮明确显示 `第一志愿·已在快照`（蓝）、`保底占位·已在快照`（暖琥珀）、`已在课表快照`（灰）及未加入时的 `加入快照`，并监听 `storage.onChanged` 实时同步状态。
+  - 侧边栏课程卡片同步区分 `第一志愿 · 列表` / `手动`、`保底占位`、`课表` 三种角标样式。
+- 补充 `tests/core.test.js` 对三态角色判定的单元测试。
+
 ## 0.1.25 - 2026-12-22
 
 - 恢复侧边栏快照区（`max-height: 360px`）与日志区（`max-height: 240px`）的限高纯垂直滚动容器，保留 `overflow-x: hidden` 避免窄栏出现横向滚动条，防止列表过长把下方按钮挤出视线。

@@ -23,9 +23,23 @@ function getRetryableCount(courses = []) {
   return courses.filter(shouldRetryCourse).length;
 }
 
+function getSnapshotCourseRole(course, allCourses = []) {
+  if (course?.source === "course-list" || course?.source === "manual") return "first-choice";
+  const normalizeName = value => String(value || "")
+    .replace(/[（(\[【]分组\d+[）)\]】]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const courseName = normalizeName(course?.courseName);
+  if (courseName && allCourses.some(other => other !== course
+    && (other?.source === "course-list" || other?.source === "manual")
+    && normalizeName(other?.courseName) === courseName)) return "backup";
+  return "schedule";
+}
+
 window.HnuResultState = {
   summarizeCourseResults,
   formatResultSummary,
   shouldRetryCourse,
-  getRetryableCount
+  getRetryableCount,
+  getSnapshotCourseRole
 };

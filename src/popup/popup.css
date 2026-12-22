@@ -419,6 +419,16 @@ button.primary-cta:hover {
   color: #64748b;
 }
 
+.course-source-chip-backup {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.course-source-chip-schedule {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
 .course-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.1);

@@ -227,7 +227,8 @@ function scrollToTopSummary() {
 const resultStateHelpers = window.HnuResultState || {
   summarizeCourseResults: () => ({ waiting: 0, success: 0, warn: 0, error: 0 }),
   formatResultSummary: summary => `结果：成功 ${summary.success || 0} / 警告 ${summary.warn || 0} / 失败 ${summary.error || 0}`,
-  getRetryableCount: () => 0
+  getRetryableCount: () => 0,
+  getSnapshotCourseRole: course => course?.source === "course-list" || course?.source === "manual" ? "first-choice" : "schedule"
 };
 
 function getEnabledCoursesForType(snapshot, courseType = "all") {
@@ -271,11 +272,6 @@ function renderRunState(runState = {}, snapshot = null) {
   document.querySelector("#runStateInfo").textContent = `状态：${stateText} / 进度：${Math.min(runState.completedCount || 0, total)} / ${total}${resumeText} / ${resultStateHelpers.formatResultSummary(summary)}`;
 }
 
-const SOURCE_CHIP_TEXT = {
-  "course-list": "第一志愿 · 列表",
-  manual: "手动"
-};
-
 function createCourseCard(course, index, courses) {
   const checkbox = createElement("input", {
     attrs: {
@@ -287,6 +283,12 @@ function createCourseCard(course, index, courses) {
   });
   const metaText = `${course.teacher || "未识别教师"} / ${course.timeText || "未识别时间"}${course.group ? ` / ${course.group}` : ""}${course.timeSlots?.length > 1 ? ` / 已合并 ${course.timeSlots.length} 个时间片` : ""}`;
   const currentType = course.courseType || "required";
+  const snapshotRole = resultStateHelpers.getSnapshotCourseRole(course, courses);
+  const sourceChip = snapshotRole === "first-choice"
+    ? createElement("span", { className: "course-source-chip", text: course.source === "manual" ? "手动" : "第一志愿 · 列表" })
+    : snapshotRole === "backup"
+      ? createElement("span", { className: "course-source-chip course-source-chip-backup", text: "保底占位" })
+      : createElement("span", { className: "course-source-chip course-source-chip-schedule", text: "课表" });
 
   return createElement("article", {
     className: `course-card course-card-${course.lastResult || "waiting"}`,
@@ -297,7 +299,7 @@ function createCourseCard(course, index, courses) {
         checkbox,
         createElement("span", { className: "course-order", text: String(index + 1) })
       ]),
-      ...(course.source && course.source !== "schedule" ? [createElement("span", { className: "course-source-chip", text: SOURCE_CHIP_TEXT[course.source] || course.source })] : [createElement("span", { className: "course-source-chip course-source-schedule", text: "课表" })]),
+      sourceChip,
       createElement("div", { className: "course-actions" }, [
         createElement("button", { className: "order-button", text: "↑", attrs: { "data-action": "move-up", "data-course-id": course.id, disabled: index === 0, title: "上移" } }),
         createElement("button", { className: "order-button", text: "↓", attrs: { "data-action": "move-down", "data-course-id": course.id, disabled: index === courses.length - 1, title: "下移" } }),

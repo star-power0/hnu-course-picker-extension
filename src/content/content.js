@@ -1040,6 +1040,23 @@ function parseCourseRows(rootDocument = document) {
   });
   const frameKind = window.HnuPage?.getCurrentFrameKind?.(rootDocument);
   const courseType = frameKind === "electiveCourses" ? "elective" : frameKind === "publicCourses" ? "public" : "required";
+  const refreshSnapshotButtons = async () => {
+    const snapshot = await HnuStorage.get(HNU_STORAGE_KEYS.snapshot);
+    const courses = snapshot?.courses || [];
+    rootDocument.querySelectorAll("[data-hnu-add-snapshot]").forEach(button => {
+      const item = button.__hnuCourseRow;
+      const matchedCourse = courses.find(course => buildCourseIdentityKey(course) === buildCourseIdentityKey(item));
+      const role = matchedCourse
+        ? window.HnuResultState.getSnapshotCourseRole(matchedCourse, courses)
+        : "absent";
+      button.dataset.hnuSnapshotRole = role;
+      button.textContent = role === "first-choice" ? "第一志愿·已在快照"
+        : role === "backup" ? "保底占位·已在快照"
+          : role === "schedule" ? "已在课表快照" : "加入快照";
+      button.style.backgroundColor = role === "first-choice" ? "#dbeafe" : role === "backup" ? "#fef3c7" : role === "schedule" ? "#f1f5f9" : "";
+      button.style.color = role === "first-choice" ? "#1d4ed8" : role === "backup" ? "#92400e" : role === "schedule" ? "#475569" : "";
+    });
+  };
   rows.forEach(item => {
     const actionCell = indexes.action >= 0 ? item.row.children[indexes.action] : item.row;
     if (!actionCell || actionCell.querySelector("[data-hnu-add-snapshot]")) return;
@@ -1048,11 +1065,7 @@ function parseCourseRows(rootDocument = document) {
     button.textContent = "加入快照";
     button.dataset.hnuAddSnapshot = "true";
     button.style.cssText = "margin-left:6px;padding:2px 6px;font-size:12px;cursor:pointer";
-    HnuStorage.get(HNU_STORAGE_KEYS.snapshot).then(snapshot => {
-      if (snapshot?.courses?.some(course => buildCourseIdentityKey(course) === buildCourseIdentityKey(item))) {
-        button.textContent = "已在快照";
-      }
-    });
+    button.__hnuCourseRow = item;
     button.addEventListener("click", async event => {
       event.preventDefault();
       event.stopPropagation();
@@ -1063,10 +1076,11 @@ function parseCourseRows(rootDocument = document) {
       await HnuStorage.set(HNU_STORAGE_KEYS.snapshot, { ...snapshot, courses: next });
       const runState = await getRunState();
       if (!runState.running) await setRunState({ totalCount: next.filter(course => course.enabled !== false).length });
-      button.textContent = "已在快照";
+      await refreshSnapshotButtons();
     });
     actionCell.appendChild(button);
   });
+  refreshSnapshotButtons();
   return rows;
 }
 
@@ -1799,6 +1813,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local") return;
+  if (changes[HNU_STORAGE_KEYS.snapshot]) {
+    const refreshDocument = doc => doc?.querySelectorAll?.("[data-hnu-add-snapshot]").forEach(button => {
+      const snapshot = changes[HNU_STORAGE_KEYS.snapshot].newValue;
+      const courses = snapshot?.courses || [];
+      const item = button.__hnuCourseRow;
+      const matchedCourse = courses.find(course => buildCourseIdentityKey(course) === buildCourseIdentityKey(item));
+      const role = matchedCourse ? window.HnuResultState.getSnapshotCourseRole(matchedCourse, courses) : "absent";
+      button.dataset.hnuSnapshotRole = role;
+      button.textContent = role === "first-choice" ? "第一志愿·已在快照" : role === "backup" ? "保底占位·已在快照" : role === "schedule" ? "已在课表快照" : "加入快照";
+      button.style.backgroundColor = role === "first-choice" ? "#dbeafe" : role === "backup" ? "#fef3c7" : role === "schedule" ? "#f1f5f9" : "";
+      button.style.color = role === "first-choice" ? "#1d4ed8" : role === "backup" ? "#92400e" : role === "schedule" ? "#475569" : "";
+    });
+    refreshDocument(document);
+    const frame = HnuPage.getBottomListFrame?.();
+    if (frame) refreshDocument(frame.document);
+  }
   if (!document.querySelector("#hnu-picker-float")) return;
 
   if (

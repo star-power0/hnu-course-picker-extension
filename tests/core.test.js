@@ -86,6 +86,17 @@ test("result summary and manual retry rules remain stable", () => {
   ]), 2);
 });
 
+test("snapshot course role distinguishes first choices, backups and schedule courses", () => {
+  assert.equal(resultState.getSnapshotCourseRole({ source: "course-list" }), "first-choice");
+  assert.equal(resultState.getSnapshotCourseRole({ source: "manual" }), "first-choice");
+  const firstChoice = { source: "course-list", courseName: "数据结构（分组02）" };
+  assert.equal(resultState.getSnapshotCourseRole({ source: "schedule", courseName: "数据结构[分组01]" }, [firstChoice]), "backup");
+  assert.equal(resultState.getSnapshotCourseRole({ courseName: "普通课表课程" }, []), "schedule");
+  const unrelated = [{ source: "course-list", courseName: "自动化仪表" }];
+  assert.equal(resultState.getSnapshotCourseRole({ source: "schedule", courseName: "检测技术[理论]" }, unrelated), "schedule");
+  assert.equal(resultState.getSnapshotCourseRole({ source: "schedule", courseName: "检测技术[课内实践]" }, unrelated), "schedule");
+});
+
 test("course type resolves accurately from selection results and card fallback", () => {
   const selectionRows = [
     { courseName: "自动化仪表", teacher: "张玲", courseAttr: "选修" },
