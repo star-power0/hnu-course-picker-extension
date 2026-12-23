@@ -1,6 +1,7 @@
 const HNU_PAGE = {
   officialUrl: "https://jxgl.hainanu.edu.cn/jsxsd/",
   paths: {
+    entrySelect: "/framework/xsrkxz.htmlx",
     roundList: "/xsxk/xklc_list",
     selectMain: "/xsxk/newXsxkzx",
     table: "/xsxk/selectTable",
@@ -48,6 +49,7 @@ function getCurrentFrameKind(targetDocument = document) {
   let href = "";
   try { href = targetDocument.location.href; } catch (_error) { href = ""; }
   const matches = path => href.includes(path);
+  if (matches(HNU_PAGE.paths.entrySelect)) return "entrySelect";
   if (matches(HNU_PAGE.paths.table)) return "schedule";
   if (matches(HNU_PAGE.paths.required)) return "requiredCourses";
   if (matches(HNU_PAGE.paths.elective)) return "electiveCourses";

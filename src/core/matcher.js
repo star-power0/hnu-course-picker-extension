@@ -234,8 +234,9 @@ function courseListRowToSnapshotCourse(row = {}, courseType = "required", order 
     };
   });
   const firstSlot = timeSlots[0] || {};
+  const timeKey = normalizeText(firstSlot.weekday && firstSlot.period ? `${firstSlot.weekday}-${firstSlot.period}` : row.timeText || "");
   return {
-    id: row.id || `list-${row.code || normalizeCourseName(row.courseName)}-${normalizeText(row.teacher)}`,
+    id: row.id || `list-${row.code || normalizeCourseName(row.courseName)}-${normalizeText(row.teacher)}${timeKey ? `-${timeKey}` : ""}`,
     code: normalizeText(row.code),
     courseName: normalizeCourseName(row.courseName),
     rawCourseName: row.courseName || "",
@@ -256,9 +257,36 @@ function courseListRowToSnapshotCourse(row = {}, courseType = "required", order 
   };
 }
 
+function isSameSnapshotCandidate(left = {}, right = {}) {
+  if (buildCourseIdentityKey(left) !== buildCourseIdentityKey(right)) return false;
+  const leftTime = normalizeText(left.timeText || "");
+  const rightTime = normalizeText(right.timeText || "");
+  if (!leftTime || !rightTime) return true;
+  if (leftTime === rightTime) return true;
+  const leftTarget = left.weekday && left.period ? `${left.weekday} ${left.period}` : leftTime;
+  const rightTarget = right.weekday && right.period ? `${right.weekday} ${right.period}` : rightTime;
+  return matchesTime(leftTime, rightTarget) && matchesTime(rightTime, leftTarget);
+}
+
+function findMatchingSnapshotCourse(row = {}, courses = []) {
+  const rowHasTime = Boolean(normalizeText(row.timeText || ""));
+  const matchesCourse = course => {
+    if (rowHasTime && (normalizeText(course.timeText || "") || (course.weekday && course.period))) {
+      return courseMatchesSnapshot(row, course);
+    }
+    const sameName = normalizeCourseName(row.courseName) === normalizeCourseName(course.courseName);
+    const groupOk = !course.group || includesLoose(row.group, course.group) || includesLoose(row.courseName, course.group);
+    const teacherOk = includesLoose(row.teacher, course.teacher);
+    return sameName && groupOk && teacherOk;
+  };
+
+  const preferred = courses.filter(course => course.source === "course-list" || course.source === "manual");
+  const others = courses.filter(course => course.source !== "course-list" && course.source !== "manual");
+  return preferred.find(matchesCourse) || others.find(matchesCourse) || null;
+}
+
 function insertCourseWithPriority(courses = [], candidate = {}) {
-  const key = buildCourseIdentityKey(candidate);
-  if (courses.some(course => buildCourseIdentityKey(course) === key)) return courses;
+  if (courses.some(course => isSameSnapshotCandidate(course, candidate))) return courses;
   const next = courses.slice();
   const name = normalizeCourseName(candidate.courseName);
   const backupIndex = next.findIndex(course => normalizeCourseName(course.courseName) === name);

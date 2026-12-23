@@ -235,3 +235,52 @@ test("query stabilization rejects stale rows from the previous course", () => {
     processing: false
   }), true);
 });
+
+test("list button matching distinguishes time slots for the same teacher and matches partial teacher backups", () => {
+  const rowTue = {
+    code: "Q00015F",
+    courseName: "形势与政策6",
+    group: "",
+    teacher: "韩云生,黄澜",
+    timeText: "8周 星期二 9-10 9周 星期二 9-10"
+  };
+  const rowMon = {
+    code: "Q00015F",
+    courseName: "形势与政策6",
+    group: "",
+    teacher: "韩云生,黄澜",
+    timeText: "8周 星期一 7-8 9周 星期一 7-8"
+  };
+  const rowThu = {
+    code: "Q00015F",
+    courseName: "形势与政策6",
+    group: "",
+    teacher: "王松锐,黄澜",
+    timeText: "8周 星期四 7-8 9周 星期四 7-8"
+  };
+
+  const addedMon = matcher.courseListRowToSnapshotCourse(rowMon, "required", 0);
+  const backupThu = {
+    id: "sched-thu",
+    courseName: "形势与政策6",
+    group: "",
+    teacher: "黄澜",
+    weekday: "周四",
+    period: "第四大节 (7、8小节)",
+    timeText: "周四 第四大节 (7、8小节)",
+    weeksText: "",
+    source: "schedule",
+    courseType: "required"
+  };
+  const snapshotCourses = [addedMon, backupThu];
+
+  assert.equal(matcher.findMatchingSnapshotCourse(rowTue, snapshotCourses), null);
+  assert.equal(matcher.findMatchingSnapshotCourse(rowMon, snapshotCourses)?.id, addedMon.id);
+  assert.equal(matcher.findMatchingSnapshotCourse(rowThu, snapshotCourses)?.id, backupThu.id);
+
+  // Adding the Tuesday class of the same teacher does not collide with the Monday class.
+  const addedTue = matcher.courseListRowToSnapshotCourse(rowTue, "required", 0);
+  const afterTue = matcher.insertCourseWithPriority(snapshotCourses, addedTue);
+  assert.equal(afterTue.length, 3);
+  assert.equal(matcher.insertCourseWithPriority(afterTue, addedMon).length, 3);
+});

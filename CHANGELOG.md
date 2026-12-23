@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.27 - 2026-12-23
+
+- 修复选课列表「加入快照」按钮在同师不同时间班次与课表简称教师下的匹配偏差：
+  - 新增 `findMatchingSnapshotCourse()` 与 `isSameSnapshotCandidate()`，列表按钮状态改用含课名、教师包含语义与上课时间重叠的精准匹配，不再把同一位老师不同时间段的班次全部误亮为 `第一志愿·已在快照`，也能正确把课表中仅显示单名教师的保底课识别为 `保底占位·已在快照`。
+  - `courseListRowToSnapshotCourse()` 与 `getSnapshotMergeKey()` 增加时间/来源区分，支持同一老师不同时段班级分别加入快照且不互相覆盖合并。
+- 适配正式选课登录后的临时入口页 `/framework/xsrkxz.htmlx`：
+  - `src/content/page.js` 新增 `entrySelect` 识别，并在自动进入选课流程时从临时入口页自动衔接跳转至 `/xsxk/xklc_list` 后继续进入选课轮次。
+  - 在按钮查找与进入选课查找中过滤插件自身 `#hnu-picker-float`，避免误命中悬浮窗内文本。
+- 补充 `tests/core.test.js` 对同师多时段及简称教师保底匹配的回归测试。
+
 ## 0.1.26 - 2026-12-22
 
 - 新增三态快照角色共享判定与界面区分：

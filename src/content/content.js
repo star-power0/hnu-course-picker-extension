@@ -192,12 +192,16 @@ function createSnapshotCourse(partial, index) {
 }
 
 function getSnapshotMergeKey(course) {
-  return [
+  const base = [
     normalizeCourseName(course.courseName),
     normalizeText(course.teacher),
     normalizeText(course.group),
     course.courseType || "required"
-  ].join("|");
+  ];
+  if (course.source === "course-list" || course.source === "manual") {
+    base.push(course.source, course.id || normalizeText(course.timeText));
+  }
+  return base.join("|");
 }
 
 function mergeTimeSlots(slots = []) {
@@ -680,14 +684,18 @@ function walkDocuments(rootDocument, callback) {
   return null;
 }
 
+function isInsideFloatPanel(element) {
+  return Boolean(element?.closest?.("#hnu-picker-float"));
+}
+
 function findClickableByText(rootDocument, text) {
   return Array.from(rootDocument.querySelectorAll("a, button, span, div, li"))
-    .find(element => normalizeText(element.innerText || element.textContent || "") === text);
+    .find(element => !isInsideFloatPanel(element) && normalizeText(element.innerText || element.textContent || "") === text);
 }
 
 function findButtonByText(rootDocument, text) {
   return Array.from(rootDocument.querySelectorAll("a, button, input[type='button'], input[type='submit'], [onclick]"))
-    .find(element => normalizeText(element.innerText || element.value || element.textContent || "").includes(text));
+    .find(element => !isInsideFloatPanel(element) && normalizeText(element.innerText || element.value || element.textContent || "").includes(text));
 }
 
 function getClickableElement(element) {
@@ -748,7 +756,7 @@ function findRoundEnterButton() {
     }
 
     const candidates = Array.from(rootDocument.querySelectorAll("button, a, input[type='button'], [onclick], .el-button"))
-      .filter(element => normalizeText(element.innerText || element.value || element.textContent || "").includes("进入选课"));
+      .filter(element => !isInsideFloatPanel(element) && normalizeText(element.innerText || element.value || element.textContent || "").includes("进入选课"));
     return getClickableElement(candidates.at(-1));
   });
 }
@@ -808,6 +816,17 @@ async function autoNavigateToSelectionCenter() {
     await patchStep(3, "running");
 
     const directEnterButton = findRoundEnterButton();
+    if (location.href.includes(HNU_PAGE.paths.entrySelect) && directEnterButton) {
+      result.centerOpened = true;
+      await patchStep(3, "success");
+      await patchStep(4, "running");
+      await chrome.storage.local.set({ "hnuCoursePicker.autoNavigate": true });
+      await HnuStorage.appendLog({ level: "info", message: "检测到选课临时入口页，正自动跳转选课轮次页。" });
+      dispatchRealClick(directEnterButton);
+      result.message = "正在从临时入口进入选课轮次，请稍候...";
+      return result;
+    }
+
     if (directEnterButton) {
       result.centerOpened = true;
       await patchStep(3, "success");
@@ -851,6 +870,7 @@ async function autoNavigateToSelectionCenter() {
 function shouldRunPendingAutoNavigateHere() {
   if (window.top !== window) return false;
   return location.href.includes("/framework/xsMainV.htmlx")
+    || location.href.includes(HNU_PAGE.paths.entrySelect)
     || location.href.includes(HNU_PAGE.paths.roundList)
     || location.href.includes(HNU_PAGE.paths.selectMain);
 }
@@ -1045,7 +1065,7 @@ function parseCourseRows(rootDocument = document) {
     const courses = snapshot?.courses || [];
     rootDocument.querySelectorAll("[data-hnu-add-snapshot]").forEach(button => {
       const item = button.__hnuCourseRow;
-      const matchedCourse = courses.find(course => buildCourseIdentityKey(course) === buildCourseIdentityKey(item));
+      const matchedCourse = findMatchingSnapshotCourse(item, courses);
       const role = matchedCourse
         ? window.HnuResultState.getSnapshotCourseRole(matchedCourse, courses)
         : "absent";
