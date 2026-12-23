@@ -13,7 +13,7 @@ const HNU_OFFICIAL_PREFIX = "https://jxgl.hainanu.edu.cn/jsxsd/";
 const STEPS = [
   "打开教务官网",
   "等待登录完成",
-  "进入正修选课中心",
+  "进入选课中心 / 临时入口",
   "进入选课轮次",
   "保存课表快照",
   "按快照正式选课"
@@ -62,7 +62,7 @@ async function sendToActiveTab(message) {
   const tab = await getTargetTab();
   if (!tab?.id) throw new Error("没有可用标签页");
   if (!tab.url?.startsWith(HNU_OFFICIAL_PREFIX)) {
-    throw new Error("请先切换到海南大学教务系统标签页，或点击“打开并进入选课中心”。");
+    throw new Error("请先切换到海南大学教务系统标签页，或点击“打开并进入选课”。");
   }
 
   try {

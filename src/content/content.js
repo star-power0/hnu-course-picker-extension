@@ -27,7 +27,7 @@ const HNU_COURSE_TYPE_CODES = {
 const HNU_STEPS = [
   "打开教务官网",
   "等待登录完成",
-  "进入正修选课中心",
+  "进入选课中心 / 临时入口",
   "进入选课轮次",
   "保存课表快照",
   "按快照正式选课"
@@ -1164,7 +1164,7 @@ async function fetchSelectionResultRows() {
 
 async function saveCurrentScheduleSnapshot() {
   const scheduleDocument = getScheduleDocument();
-  if (!scheduleDocument) throw new Error("未找到课表区域，请先进入正修选课中心并点击进入选课");
+  if (!scheduleDocument) throw new Error("未找到课表区域，请先进入选课中心或临时入口并点击进入选课");
 
   const [previousSnapshot, selectionRows] = await Promise.all([
     HnuStorage.get(HNU_STORAGE_KEYS.snapshot),
@@ -1754,7 +1754,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
     if (message.type === "HNU_SAVE_SNAPSHOT") {
       const scheduleDocument = getScheduleDocument();
-      if (!scheduleDocument) throw new Error("请先进入正修选课中心并点击进入选课");
+      if (!scheduleDocument) throw new Error("请先进入选课中心或临时入口并点击进入选课");
       sendResponse({ ok: true, snapshot: await saveCurrentScheduleSnapshot() });
       return;
     }
